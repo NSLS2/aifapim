@@ -813,7 +813,13 @@ workspace (`LlmRequestBody_CL`).
 - The workspace copy (`LlmRequestBody_CL`) is a Protected table: only the data
   role Privileged Monitoring Data Reader reads it, and the template assigns no
   reader (the blobs have no reader either). Grant it per person, with an end
-  time.
+  time. A deployment does not remove role assignments the template no longer
+  declares: on a stack that was deployed with the old
+  `requestLogReaderGroupObjectId`, delete that group's Log Analytics Reader on
+  the prompts workspace and Storage Blob Data Reader on the `stllmreq*`
+  account by hand (`az role assignment delete --assignee <group object id>
+  --role <role> --scope <scope>`). The loader's own Storage Blob Data Reader
+  stays.
 - Audio uploads (paths containing `/audio/`) are not stored: the blob holds
   one line with the declared size, and the metadata still names the caller,
   API and model.
