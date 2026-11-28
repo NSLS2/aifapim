@@ -155,9 +155,6 @@ param usageTrace bool = false
 @description('CIDR of the subnet created in regions[0]\'s virtual network for the request log function (at least a /27, inside regions[0].vnetAddressPrefix). Required when requestBodyLogging is true.')
 param requestLogSubnetIPPrefix string = ''
 
-@description('Object ID of the Entra group that may read the stored request bodies (Storage Blob Data Reader and Log Analytics Reader). Leave empty to skip the assignments.')
-param requestLogReaderGroupObjectId string = ''
-
 @description('Public IPv4 addresses or CIDR ranges allowed to read the request body blobs from outside the VNet. Empty means private endpoint access only.')
 param requestLogReaderIps array = []
 
@@ -665,7 +662,6 @@ module requestLog 'modules/request-log.bicep' = if (requestBodyLogging) {
     functionSubnetPrefix: requestLogSubnetIPPrefix
     dataStorageAccountName: requestLogStorageName
     containerName: requestLogContainerName
-    readerGroupObjectId: requestLogReaderGroupObjectId
     readerIps: requestLogReaderIps
     apimPrincipalId: apiManagement.outputs.apiManagementIdentityPrincipalId
     auditWorkspaceId: logAnalyticsWorkspace.outputs.id

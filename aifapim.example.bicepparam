@@ -209,7 +209,6 @@ param usageTrace = false
 // apim or openai subnets.
 param requestBodyLogging = false
 // param requestLogSubnetIPPrefix = '10.10.4.0/27'
-// param requestLogReaderGroupObjectId = '<entra-group-object-id>'
 
 // ---- Regions ----
 // Two-region multi-region deployment. regions[1] is the *primary* backend;

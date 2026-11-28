@@ -794,7 +794,7 @@ critical for downstream tooling, options are:
 
 Because of item 5 above, the stack can optionally keep the raw body of every
 POST to the five inference APIs. Set `requestBodyLogging = true` (and
-`requestLogSubnetIPPrefix`, `requestLogReaderGroupObjectId`) in the parameter
+`requestLogSubnetIPPrefix`) in the parameter
 file. The gateway writes each body to a write-once (WORM) blob named by the
 request id (`CorrelationId` in `ApiManagementGatewayLogs`), and a Flex
 Consumption function loads a searchable copy into a separate Log Analytics
@@ -810,7 +810,10 @@ workspace (`LlmRequestBody_CL`).
 - The immutability policy is created unlocked and locking is a separate,
   irreversible step. Blobs move Hot to Cold after 7 days and to Archive after
   90, and are never deleted.
-- The workspace copy is readable by anyone with subscription-level `Reader`.
+- The workspace copy (`LlmRequestBody_CL`) is a Protected table: only the data
+  role Privileged Monitoring Data Reader reads it, and the template assigns no
+  reader (the blobs have no reader either). Grant it per person, with an end
+  time.
 - Audio uploads (paths containing `/audio/`) are not stored: the blob holds
   one line with the declared size, and the metadata still names the caller,
   API and model.

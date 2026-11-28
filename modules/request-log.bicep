@@ -23,9 +23,6 @@ param dataStorageAccountName string
 @description('Name of the container for the request bodies.')
 param containerName string
 
-@description('Object ID of the Entra group that may read the request bodies. Leave empty to skip the assignments.')
-param readerGroupObjectId string = ''
-
 @description('Public IPv4 addresses or CIDR ranges allowed to read the blobs. Empty means private endpoint access only.')
 param readerIps array = []
 
@@ -92,7 +89,6 @@ module workspace 'request-log-workspace.bicep' = {
     uniqueSuffix: uniqueSuffix
     location: location
     tags: tags
-    readerGroupObjectId: readerGroupObjectId
   }
 }
 
@@ -202,17 +198,6 @@ resource apimBlobWriter 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     description: 'API Management writes request bodies (write only)'
     condition: writeOnlyCondition
     conditionVersion: '2.0'
-  }
-}
-
-resource readerBlobAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(readerGroupObjectId)) {
-  scope: dataStorage
-  name: guid(dataStorage.id, readerGroupObjectId, azureRoles.StorageBlobDataReader)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', azureRoles.StorageBlobDataReader)
-    principalId: readerGroupObjectId
-    principalType: 'Group'
-    description: 'Read the stored LLM request bodies'
   }
 }
 
