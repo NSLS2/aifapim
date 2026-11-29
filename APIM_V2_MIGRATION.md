@@ -779,14 +779,22 @@ Facts to know:
 - **Mail, tested 2026-11-28 and 29 (read from the alert mailbox).** `Activity-Deletes`
   mails arrive within 15 seconds. A new action group email receiver gets no mail
   until its address is verified with a one-time code (see below), so no v2 alert
-  mailed anyone before 20:50 EST on 11-28. Since then a test mail through
-  `eag-<unique>` (budget and log alert samples) arrives within seconds, and the
-  history of an `Activity-Changes` alert says the group was executed and the alert
-  was not suppressed, **but no `Activity-Changes` mail reached the mailbox in any
-  folder** (four alerts in two rounds). Cause not found: see "Open questions". The
-  15 minute mute suppressed some alerts (`actionStatus.isSuppressed` true at 01:12
-  and 01:57 UTC) but not others inside the same window (02:02), so its scope is
-  not understood.
+  mailed anyone before 20:50 EST on 11-28. **Then `Activity-Changes` mails were
+  still lost for a day** (14 alerts in four rounds, in no folder of the mailbox,
+  though the alert history said `Action group ... executed` and the alert was not
+  suppressed). Throwaway rules ruled out the content, severity, scope and mute:
+  a Sev1 rule with a one-line query mailed through `eag-activity-<unique>` and
+  through Classic's group, never through `eag-<unique>`, while a
+  `createNotifications` sample through `eag-<unique>` arrived. **Cause:** that
+  group's receiver had been `VerificationPending` when created and became
+  `Verified` only through another group's code, and the log alert pipeline kept
+  the old state; a plain `PATCH` of the receiver, unchanged (no new code), fixed
+  it: the next `Activity-Changes` alerts mailed within 11 seconds (15:02 EST on
+  11-29). `eag-activity` worked because its receiver had been re-saved. The same
+  applied to the dev group `eag-<dev unique>`, so the v2 latency alerts of both
+  stacks were silent until the re-save. About 8 mails came for 14 alert records
+  of 7 hand operations; the 15 minute mute suppressed some alerts
+  (`actionStatus.isSuppressed`) but not all inside its window.
 - **A new email receiver needs a one-time code.** Azure mails a code to the
   address when the action group is saved; it lasts 30 minutes, is entered once per
   address and tenant, and then every action group with that address is
@@ -794,20 +802,20 @@ Facts to know:
   that creates an action group: `verificationStatus` of each receiver with API
   version `2026-03-01-preview` (`Verified` or `LegacyAllowed` mail,
   `VerificationPending` does not). `~/Projects/docs/azure-cli.md` has the commands.
+- **After verification, re-save every receiver** that existed before it
+  (`PATCH` the same receiver, status `Enabled`, no new code): `Verified` in the
+  API is not enough for log alert rules, see above. Test with a real throwaway
+  rule (the dev group has no lock), not only `createNotifications`.
 - **Test a group without an alert:** `POST .../actionGroups/<name>/createNotifications`
   with `{"alertType":"logalertv2","emailReceivers":[{...}]}`, where the receiver
   is the existing one with its exact name and settings.
 
 ## Open questions
 
-- **Why no `Activity-Changes` mail arrives** while the action group executes for
-  it and its test mails, the delete alerts and Classic's log alerts all arrive.
-  What is left that only these mails have is their content: a 2.5 KB query in the
-  alert context, the `Trigger`, `Caller` and `CorrelationId` dimensions and Sev1.
-  Next: a message trace for `n2snalerts@bnl.gov` (the filter is Proofpoint),
-  then shorten the query, drop a dimension or turn off the common schema, one at
-  a time. The rule also writes two identical alert records 0.3 to 1 s apart for
-  some events (table updates, the receiver PATCH), cause unknown.
+- Why the rule writes several identical alert records 0.05 to 1 s apart for one
+  event (table updates, the receiver PATCH; the action group create and delete
+  gave one each), and why the mute suppressed some alerts and not others in its
+  window. Only noise so far: a burst of 7 operations gave 8 mails.
 - Who or what widened the live router lists from 8 to 12 models (the router
   version is updated in place by Microsoft, and the activity log showed no write
   to read with the read-only identity). The settings now match the live
