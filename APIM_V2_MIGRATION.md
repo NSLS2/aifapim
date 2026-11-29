@@ -775,10 +775,39 @@ Facts to know:
   deleting that action group fired `Activity-Deletes` within a minute. A tag
   change does not fire anything: it is logged as `Microsoft.Resources/tags/write`,
   which no trigger lists. The dev group has no lock, so the lock delete was not
-  tested. The mails themselves are not read from the sandbox.
+  tested.
+- **Mail, tested 2026-11-28 and 29 (read from the alert mailbox).** `Activity-Deletes`
+  mails arrive within 15 seconds. A new action group email receiver gets no mail
+  until its address is verified with a one-time code (see below), so no v2 alert
+  mailed anyone before 20:50 EST on 11-28. Since then a test mail through
+  `eag-<unique>` (budget and log alert samples) arrives within seconds, and the
+  history of an `Activity-Changes` alert says the group was executed and the alert
+  was not suppressed, **but no `Activity-Changes` mail reached the mailbox in any
+  folder** (four alerts in two rounds). Cause not found: see "Open questions". The
+  15 minute mute suppressed some alerts (`actionStatus.isSuppressed` true at 01:12
+  and 01:57 UTC) but not others inside the same window (02:02), so its scope is
+  not understood.
+- **A new email receiver needs a one-time code.** Azure mails a code to the
+  address when the action group is saved; it lasts 30 minutes, is entered once per
+  address and tenant, and then every action group with that address is
+  `Verified`. `n2snalerts@bnl.gov` is verified (2026-11-28). Check after a deploy
+  that creates an action group: `verificationStatus` of each receiver with API
+  version `2026-03-01-preview` (`Verified` or `LegacyAllowed` mail,
+  `VerificationPending` does not). `~/Projects/docs/azure-cli.md` has the commands.
+- **Test a group without an alert:** `POST .../actionGroups/<name>/createNotifications`
+  with `{"alertType":"logalertv2","emailReceivers":[{...}]}`, where the receiver
+  is the existing one with its exact name and settings.
 
 ## Open questions
 
+- **Why no `Activity-Changes` mail arrives** while the action group executes for
+  it and its test mails, the delete alerts and Classic's log alerts all arrive.
+  What is left that only these mails have is their content: a 2.5 KB query in the
+  alert context, the `Trigger`, `Caller` and `CorrelationId` dimensions and Sev1.
+  Next: a message trace for `n2snalerts@bnl.gov` (the filter is Proofpoint),
+  then shorten the query, drop a dimension or turn off the common schema, one at
+  a time. The rule also writes two identical alert records 0.3 to 1 s apart for
+  some events (table updates, the receiver PATCH), cause unknown.
 - Who or what widened the live router lists from 8 to 12 models (the router
   version is updated in place by Microsoft, and the activity log showed no write
   to read with the read-only identity). The settings now match the live
