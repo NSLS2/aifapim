@@ -124,6 +124,21 @@ param llmLogTotalRetentionInDays int = 4383
 @description('Object id of the Grafana app (NSLS2 Grafana Monitor). When set, it gets read access to the dashboard tables of the gateway workspace and no other; remove its Log Analytics Reader on the workspace by hand, which this template did not create.')
 param grafanaPrincipalId string = ''
 
+@description('Alert on changes to who can read the gateway logs and to the logging itself (modules/activity-alerts.bicep). It reads the Activity log that the subscription exports to activityLogWorkspaceName, so set it where that export exists, in one stack: the rule watches both gateways.')
+param activityAlerts bool = false
+
+@description('Existing Log Analytics workspace that holds the exported Activity log (AzureActivity).')
+param activityLogWorkspaceName string = ''
+
+@description('Resource group of activityLogWorkspaceName.')
+param activityLogWorkspaceResourceGroup string = ''
+
+@description('Name of the subscription diagnostic setting that exports the Activity log to activityLogWorkspaceName.')
+param activityLogExportSettingName string = ''
+
+@description('Resource groups of the gateways that the Activity log alerts watch.')
+param activityAlertResourceGroups array = []
+
 @description('Name of the virtual network created by aifapimv2-network.bicep, in this resource group.')
 param vnetName string
 
@@ -532,6 +547,36 @@ module llmLatencyAlerts 'modules/llm-latency-alerts.bicep' = {
     // sent its first logs, and the rules cannot be created while it is missing.
     skipQueryValidation: true
     tags: tags
+  }
+}
+
+resource activityLogWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = if (activityAlerts) {
+  name: activityLogWorkspaceName
+  scope: resourceGroup(activityLogWorkspaceResourceGroup)
+}
+
+module activityAlertRules 'modules/activity-alerts.bicep' = if (activityAlerts) {
+  name: 'activity-alerts'
+  params: {
+    location: location
+    uniqueSuffix: unique
+    activityLogWorkspaceId: activityLogWorkspace.id
+    actionGroupId: applicationInsights.outputs.actionGroupId
+    alertEmailName: alertEmailName
+    alertEmailAddress: alertEmailAddress
+    watchedResourceGroups: activityAlertResourceGroups
+    exportSettingName: activityLogExportSettingName
+    tags: tags
+  }
+}
+
+// The rule's identity exists once the rule does, so its role on the workspace comes after it.
+module activityAlertReader 'modules/activity-alerts-reader.bicep' = if (activityAlerts) {
+  name: 'activity-alerts-reader'
+  scope: resourceGroup(activityLogWorkspaceResourceGroup)
+  params: {
+    workspaceName: activityLogWorkspaceName
+    principalId: activityAlertRules!.outputs.rulePrincipalId
   }
 }
 

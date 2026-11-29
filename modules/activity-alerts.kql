@@ -1,0 +1,43 @@
+let v2Groups = dynamic(__GROUPS__);
+let readerRole = "dbc9c667-e97f-4491-aee6-90b9cf960190";
+let exportSetting = "/diagnosticsettings/__EXPORT_SETTING__";
+let fresh = ago(6m);
+let deploymentIds = toscalar(
+    AzureActivity
+    | where OperationNameValue =~ "MICROSOFT.RESOURCES/DEPLOYMENTS/WRITE"
+    | summarize make_set(CorrelationId, 10000));
+let events = AzureActivity
+    | where ActivityStatusValue =~ "Start"
+    | extend Op = toupper(OperationNameValue), Group = tolower(ResourceGroup), Ing = ingestion_time()
+    | extend Props = parse_json(Properties)
+    | extend Entity = tolower(tostring(Props.entity)), Body = tolower(tostring(Props.requestbody))
+    | extend RoleId = extract(@"roledefinitions/([0-9a-f-]{36})", 1, Body)
+    | extend InDeployment = CorrelationId in (deploymentIds)
+    | extend Caller = iff(isempty(Caller), "-", Caller);
+let grant = events
+    | where Op == "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE"
+    | extend Scope = tostring(split(Entity, "/providers/microsoft.authorization/roleassignments/")[0]);
+let t1 = grant
+    | where Ing > fresh and RoleId == readerRole
+    | where Scope =~ strcat("/subscriptions/", SubscriptionId)
+        or (Scope has_any (v2Groups)
+            and (array_length(split(Scope, "/")) == 5 or Scope has "microsoft.operationalinsights/workspaces"))
+    | extend Trigger = "privileged-reader-grant";
+let t2 = events
+    | where Ing > fresh and not(InDeployment) and Group in (v2Groups) and RoleId != readerRole
+    | where Op matches regex @"^MICROSOFT\.(AUTHORIZATION/ROLEASSIGNMENTS/(WRITE|DELETE)|AUTHORIZATION/LOCKS/DELETE|OPERATIONALINSIGHTS/WORKSPACES(/TABLES)?/(WRITE|DELETE)|INSIGHTS/(DIAGNOSTICSETTINGS|SCHEDULEDQUERYRULES|ACTIONGROUPS|ACTIVITYLOGALERTS)/(WRITE|DELETE))$"
+    | extend Trigger = "change-by-hand";
+let t3all = grant
+    | union (events | where Op == "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE")
+    | where InDeployment and Group in (v2Groups)
+    | extend Hash = hash_md5(strcat(Op, "|", Entity, "|", Body));
+let t3 = t3all
+    | where Ing > fresh
+    | join kind=leftanti (t3all | where Ing <= fresh | distinct Hash) on Hash
+    | extend Trigger = "template-change";
+let t4 = events
+    | where Ing > fresh and Op in ("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE")
+    | where Entity endswith exportSetting
+    | extend Trigger = "export-setting";
+union kind=outer t1, t2, t3, t4
+| summarize Rows = count() by CorrelationId, Trigger, Caller

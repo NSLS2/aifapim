@@ -41,6 +41,7 @@ request as work lands.
 | DNS records | Not yet: the CNAME to the Front Door endpoint is to be requested; test on the endpoint's `azurefd.net` name |
 | Event Hub and security events (`modules/event-hub.bicep`, `modules/security-events.bicep`) | Dev: deployed 2026-11-27; one JSON event per request from the service-level policy, over a private endpoint, no prompt text. Hub messages match gateway requests by count; the content of an event is not read yet |
 | Request body log | Dev: deployed and working 2026-11-27 (infrastructure 7 min 39 s, immutability policy created, unlocked; function code published). Byte-for-byte storage of binary and large bodies is not verified on v2 (see the checklist) |
+| Activity log alerts (`modules/activity-alerts.bicep`) | Written and replayed against 2026-11-25 to 28 (26 alerts); not deployed. Prod stack only, watching both gateways |
 | Prod stack (`aifapimv2`) | Not started |
 | Agent client in the logs and token metrics | Merged from `main`; not tried on v2 |
 
@@ -689,6 +690,8 @@ Logging and monitoring:
 - [ ] Gateway and LLM logs to Log Analytics; v2 CPU and memory metrics with an
   alert in place of the Classic capacity metric
 - [x] Activity log export and Key Vault audit log (NSLS2/bicep)
+- [ ] Alerts on changes to who can read the gateway logs (`modules/activity-alerts.bicep`,
+  "Activity log alerts" below): deploy with the prod stack and test
 - [ ] Entra sign-in and audit logs for the apps used by APIM
 - [ ] Defender for APIs and the built-in Azure Policy definitions for APIM
   (virtual network, encrypted protocols): decide
@@ -706,6 +709,70 @@ Governance and recovery:
   (`rotate-keys.py snapshot` in the companion repository) after every change
 - [ ] Direct management API and Git configuration: not available on v2, nothing
   to turn off
+
+## Activity log alerts
+
+`modules/activity-alerts.bicep` (prod stack, `activityAlerts = true`) mails
+`n2snalerts@bnl.gov` when the people who can read prompts, or the logging
+itself, change. The Azure Activity log reaches neither Prometheus nor Loki, so
+it is an Azure Monitor log alert on `AzureActivity` in `law-infra-certificates`
+(exported since 2026-11-25), with the query in `modules/activity-alerts.kql`.
+
+One scheduled query rule, every 5 minutes, four triggers (the `Trigger`
+dimension in the mail):
+
+| Trigger | What |
+| --- | --- |
+| `privileged-reader-grant` | Privileged Monitoring Data Reader granted over a gateway workspace (the workspace, its resource group or the subscription), by anyone, in a deployment or not |
+| `change-by-hand` | A change that is not part of a deployment to role assignments, tables, workspaces, diagnostic settings, alert rules or action groups in the two gateway resource groups, or a delete of a resource group lock |
+| `template-change` | A role assignment or diagnostic setting written by a deployment, in a gateway resource group, that no deployment of the last two days wrote the same way |
+| `export-setting` | Any write or delete of the subscription diagnostic setting that exports the Activity log |
+
+Two Activity log alerts read the Activity log directly, with no export in
+between, and mail a second action group (`eag-activity-<unique>`, same address):
+the deletion of the rule, of an action group, of an Activity log alert, of a
+resource group lock of the gateways, and of a subscription diagnostic setting.
+Those are what would blind or silence the rule. The rule reports writes to the
+two Activity log alerts and to the second action group.
+
+Facts to know:
+
+- **Delay.** Rows reach the workspace 3 to 14 minutes after the event (measured
+  on table writes, 2026-11-28), so a mail comes up to about 20 minutes later.
+  The rule selects by `ingestion_time()`, not `TimeGenerated`, and reads the
+  last 6 minutes every 5, with a 15 minute mute so one alert is one mail. The
+  Activity log alerts have no such delay.
+- **A mail names the caller, the trigger and the `CorrelationId`, not the
+  events.** Read them by filtering `AzureActivity` on that `CorrelationId` and
+  `ActivityStatusValue == "Start"`.
+- **Replay, 2026-11-25 14:00 UTC to 2026-11-29 00:15 UTC, every 5 minutes:** 26
+  alerts: 2 `privileged-reader-grant` (the grants at 12:00 and 18:17 EST on
+  11-28), 7 `template-change` and 17 `change-by-hand` (the protection work, group
+  deletions and PIM removals of those days); none for the unchanged redeploys at
+  17:49 and 17:55 EST. In steady state about one mail per real change.
+- **`template-change` needs a deployment in the last two days.** A rule cannot
+  look back further than two days, so the first deployment after a gap of more
+  than two days mails every time, whatever it wrote. It is then a notice of the
+  deployment, not of a change.
+- **Not seen:** a template deployment that changes only a table's protection
+  level (table writes carry no request body, so a changed and an unchanged write
+  look the same): the what-if shows it. Role grants above the subscription (a
+  management group, `/`) are in a different Activity log. An Owner's PIM
+  activation is not alerted (Owner has no data action; a grant of the reader
+  role to themselves fires `privileged-reader-grant`). Classic is not covered.
+- **Silent failure.** If the export stops, the rule sees nothing: deleting the
+  export mails, an outage does not. There is no heartbeat.
+- **The rule's identity** (system-assigned) holds Log Analytics Reader on
+  `law-infra-certificates`, written by `modules/activity-alerts-reader.bicep` in
+  that resource group, so the deployer needs to write role assignments there. It
+  reads every table of that workspace, including the Key Vault audit log.
+- **Not verified until deployed:** that `windowSize` `P2D` with an interval of
+  5 minutes is accepted, that the mute works per `CorrelationId`, and that the
+  Activity log alerts' `status` and `operationName` values match the events.
+  Test: add and remove a tag on a gateway workspace by hand (expect one
+  `change-by-hand` mail within about 20 minutes), and remove and re-add the lock
+  of the dev gateway's resource group (expect a mail from the second action group
+  within a few minutes, and a `change-by-hand` one later).
 
 ## Open questions
 
