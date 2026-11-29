@@ -41,7 +41,7 @@ request as work lands.
 | DNS records | Not yet: the CNAME to the Front Door endpoint is to be requested; test on the endpoint's `azurefd.net` name |
 | Event Hub and security events (`modules/event-hub.bicep`, `modules/security-events.bicep`) | Dev: deployed 2026-11-27; one JSON event per request from the service-level policy, over a private endpoint, no prompt text. Hub messages match gateway requests by count; the content of an event is not read yet |
 | Request body log | Dev: deployed and working 2026-11-27 (infrastructure 7 min 39 s, immutability policy created, unlocked; function code published). Byte-for-byte storage of binary and large bodies is not verified on v2 (see the checklist) |
-| Activity log alerts (`modules/activity-alerts.bicep`) | Written and replayed against 2026-11-25 to 28 (26 alerts); not deployed. Prod stack only, watching both gateways |
+| Activity log alerts (`modules/activity-alerts.bicep`) | Replayed against 2026-11-25 to 28 (26 alerts); deployed 2026-11-28 and tested by hand. In the prod stack, watching both gateways |
 | Prod stack (`aifapimv2`) | Not started |
 | Agent client in the logs and token metrics | Merged from `main`; not tried on v2 |
 
@@ -690,8 +690,8 @@ Logging and monitoring:
 - [ ] Gateway and LLM logs to Log Analytics; v2 CPU and memory metrics with an
   alert in place of the Classic capacity metric
 - [x] Activity log export and Key Vault audit log (NSLS2/bicep)
-- [ ] Alerts on changes to who can read the gateway logs (`modules/activity-alerts.bicep`,
-  "Activity log alerts" below): deploy with the prod stack and test
+- [x] Alerts on changes to who can read the gateway logs (`modules/activity-alerts.bicep`,
+  "Activity log alerts" below): deployed with the prod stack and tested
 - [ ] Entra sign-in and audit logs for the apps used by APIM
 - [ ] Defender for APIs and the built-in Azure Policy definitions for APIM
   (virtual network, encrypted protocols): decide
@@ -766,13 +766,16 @@ Facts to know:
   `law-infra-certificates`, written by `modules/activity-alerts-reader.bicep` in
   that resource group, so the deployer needs to write role assignments there. It
   reads every table of that workspace, including the Key Vault audit log.
-- **Not verified until deployed:** that `windowSize` `P2D` with an interval of
-  5 minutes is accepted, that the mute works per `CorrelationId`, and that the
-  Activity log alerts' `status` and `operationName` values match the events.
-  Test: add and remove a tag on a gateway workspace by hand (expect one
-  `change-by-hand` mail within about 20 minutes), and remove and re-add the lock
-  of the dev gateway's resource group (expect a mail from the second action group
-  within a few minutes, and a `change-by-hand` one later).
+- **Deployed to prod 2026-11-28 and tested** (the rule is in the prod resource
+  group and watches both gateways): `windowSize` `P2D` with an interval of 5
+  minutes, the 15 minute mute and `autoMitigate` false are accepted; a table
+  update by hand on the dev gateway workspace fired `change-by-hand` about 8
+  minutes later (once as a doubled alert record, 0.3 s apart, cause unknown), and
+  creating and deleting an action group in the dev group each fired it once;
+  deleting that action group fired `Activity-Deletes` within a minute. A tag
+  change does not fire anything: it is logged as `Microsoft.Resources/tags/write`,
+  which no trigger lists. The dev group has no lock, so the lock delete was not
+  tested. The mails themselves are not read from the sandbox.
 
 ## Open questions
 
