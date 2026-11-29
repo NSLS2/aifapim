@@ -533,9 +533,16 @@ Done:
 - [x] Security events against gateway requests: a run of 12 probe calls (valid
   and bad keys, unknown path, unknown model, `/catalog`, five prompts) made 8
   requests reach the gateway and 8 hub messages arrived about a minute later,
-  so refused requests (401, 404) and `/catalog` (`return-response`) are in the
-  hub. The 4 calls the WAF blocked never reach the gateway or the hub: they
-  appear only in the WAF log. Counts only; no event has been read
+  so refused requests (401, 404) are in the hub. The 4 calls the WAF blocked
+  never reach the gateway or the hub: they appear only in the WAF log. Counts
+  only; no event has been read. **Corrected 2026-11-28:** a keyed `/catalog`
+  call ends in the catalog policy's `return-response`, which skips the outbound
+  section, so it sends no event (10 keyed calls to `/catalog/chat` on dev: 0
+  messages in the next 5 minutes, while 15 keyless 401s and 5 keyed
+  `/openai/v1/models` calls were counted). Accepted: the catalog is static
+  public data and each call is still in `ApiManagementGatewayLogs`. A
+  refusal by the IP allow-list or the open product's token check was not tested
+  separately
 - [x] WAF body check: with it on, 4 of 5 coding prompts got a Front Door 403
   (shell command: RCE 932xxx; `<script>` tag: XSS 941xxx; `../../../etc/shadow`:
   LFI 930xxx; an `eval` code review: PHP 933160, Node.js 934100, RCE). Only the

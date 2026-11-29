@@ -1,9 +1,11 @@
 <!-- Security event. One JSON line per request to the Event Hub logger, from the outbound and
              on-error sections of the service-level policy, so it also covers requests that a
-             product check or the rate limit refused. It holds who called (key, object id,
+             product check or the rate limit refused. It does NOT cover a request that ends in an
+             inbound return-response, which skips the outbound section: a keyed catalog call (tested on
+             dev 2026-11-28: 10 calls, 0 events) is in ApiManagementGatewayLogs only. It holds who called (key, object id,
              address), what (API, path, model) and the outcome (status, error reason, time), and no
              prompt, response or header value except a cut user agent. When no API policy has
-             run yet (an unmatched route, a catalog call, an early refusal), the address is resolved here
+             run yet (an unmatched route, a refusal by the subscription check), the address is resolved here
              the way the API policies do (the connecting address, or X-Azure-SocketIP when that is private),
              and the caller comes from the subscription, or from the callerId and callerName of the
              open product's token check. Everything that comes from
