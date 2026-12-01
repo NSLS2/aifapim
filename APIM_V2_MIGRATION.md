@@ -33,17 +33,17 @@ request as work lands.
 | --- | --- |
 | Design, names | Decided (see "Decisions") |
 | Gateway certificates (all four) | Re-issued RSA 4096 with the SSL.com intermediate, in Key Vault |
-| Certificate renewal playbook | NSLS2/ansible pull request 5178 (open); the `acme_certificates` role builds the PFX with the intermediates |
+| Certificate renewal playbook | Merged (NSLS2/ansible pull request 5178, 2026-11-30); the `acme_certificates` role builds the PFX with the intermediates |
 | Key Vault firewall template | Deployed |
 | Dev network (`aifapimv2-network.bicep`) | Deployed, with the `int` subnet |
 | Dev gateway (`aifapimv2.bicep`, Standard v2) | Deployed 2026-11-26, public access Disabled; model smoke test passes through Front Door |
-| Front Door (`modules/front-door.bicep`) | Dev: Premium profile, endpoint, WAF, Private Link approved, custom domain `aifapimv2-dev.nsls2.bnl.gov` validated and serving the RSA certificate chain |
-| DNS records | Not yet: the CNAME to the Front Door endpoint is to be requested; test on the endpoint's `azurefd.net` name |
+| Front Door (`modules/front-door.bicep`) | Dev and prod: Premium profile, endpoint, WAF (managed rules, `KnownPathsOnly` and `RateLimitPerAddress` on Log), Private Link approved, four custom domains each (prod `aifapimv2`, `aifapim`, `hermes`, `aigw`; dev the `-dev` names) approved and serving their RSA certificate chains |
+| DNS records | Done for `aifapimv2`, `aigw`, `aifapimv2-dev` and `aigw-dev` (CNAMEs to Front Door). `aifapim` stays on Classic and `hermes` on the AWS WAF until the cutover |
 | Event Hub and security events (`modules/event-hub.bicep`, `modules/security-events.bicep`) | Dev: deployed 2026-11-27; one JSON event per request from the service-level policy, over a private endpoint, no prompt text. Hub messages match gateway requests by count; the content of an event is not read yet |
 | Request body log | Dev: deployed and working 2026-11-27 (infrastructure 7 min 39 s, immutability policy created, unlocked; function code published). Byte-for-byte storage of binary and large bodies is not verified on v2 (see the checklist) |
 | Activity log alerts (`modules/activity-alerts.bicep`) | Replayed against 2026-11-25 to 28 (26 alerts); deployed 2026-11-28 and tested by hand. In the prod stack, watching both gateways |
-| Prod stack (`aifapimv2`) | Not started |
-| Agent client in the logs and token metrics | Merged from `main`; not tried on v2 |
+| Prod stack (`aifapimv2`) | Deployed 2026-11-28 (`rg-aifapimv2-prod-1`, gateway `apim-v2-f7twbjmua4ieg`, zone redundant, public access Disabled, CanNotDelete lock): gateway, Front Door with four names, WAF, security events, request body log, Activity log alerts. Health probes pass (2026-11-29). Not yet in use: pilot users, the caller matrix from off site and the smoke test by host name are open |
+| Agent client in the logs and token metrics | Live on Classic prod and dev and on v2 prod and dev (since 2026-11-26 and 27), in all five inference APIs. Real traffic matches the patterns: Claude Code, opencode 1 and 2, Codex. See "Agent client, measured" |
 
 ## Why, and what Microsoft gives us
 
@@ -399,8 +399,8 @@ Dev always goes before prod.
 - [x] Decided: copy the existing key values to v2, so users change only the
   host name
 - [ ] Decide: Hermes origin for `aifapimv2` (the custom host name directly)
-- [ ] DNS records for both host names (a CNAME to the Front Door endpoint; dev
-  first)
+- [x] DNS records for the v2 host names (CNAMEs to the Front Door endpoints; done
+  for `aifapimv2`, `aigw` and the `-dev` names; `aifapim` and `hermes` at cutover)
 
 ### Phase 1: templates and settings
 
@@ -472,7 +472,7 @@ Dev always goes before prod.
 - [x] Deploy the gateway in steps (bootstrap, approve Front Door, close public
   access, custom domain on Front Door); done 2026-11-26 and 2026-11-27
 - [x] Suspend the built-in `master` subscription by hand
-- [ ] CanNotDelete lock on the resource group
+- [x] CanNotDelete lock on the resource group (prod only, by decision: dev has none)
 
 ### Phase 3: test dev
 
@@ -556,7 +556,7 @@ Done:
 
 To do:
 
-- [ ] Smoke test by the host name, once DNS exists
+- [ ] Smoke test by the host name (DNS exists now: `test-v2-prod`, `test-v2-dev`)
 - [ ] Caller matrix: an internal key works from the NAT pool and gets 403
   through Hermes, as on Classic; a caller outside the allowed range (needs a
   source address outside the NAT pool)
@@ -570,11 +570,10 @@ To do:
 - [ ] Rollback test: bind the v2 host name on Classic dev, then move DNS to
   Classic and back
 - [ ] Decide whether the one-at-a-time deploy ordering is still needed
-- [ ] Agent client: one call per tool (opencode, opencode 2, Claude Code, Codex)
-  through the dev gateway, then read `Request-User-Agent` and
-  `Request-X-Agent-Client` back from `AppRequests` and fix the `User-Agent`
-  patterns in all five policies together (the patterns are from memory). The
-  two headers must reach the gateway unchanged through Front Door
+- [x] Agent client: read from real traffic instead of one call per tool: the
+  patterns match all four tools on Classic prod and v2 prod, no change needed
+  (see "Agent client, measured"). The `User-Agent` reaches the gateway
+  unchanged through Front Door; `X-Agent-Client` is almost never sent
 - [x] Grafana: Dev v2 in the Environment variable and a v2 edge row (Front Door,
   WAF, gateway CPU and memory, `Agent Client`, Classic against v2); every
   workspace query run against the dev v2 workspace. Roles for the Grafana
@@ -586,8 +585,9 @@ To do:
 
 ### Phase 4: prod
 
-- [ ] Network, gateway and Front Door for `aifapimv2`; same tests with pilot
-  users
+- [x] Network, gateway and Front Door for `aifapimv2` (deployed 2026-11-28)
+- [ ] Same tests with pilot users: the caller matrix from off site, the smoke
+  test by host name, `test-v2-prod`
 
 ### Phase 5: move users
 
@@ -709,6 +709,41 @@ Governance and recovery:
   (`rotate-keys.py snapshot` in the companion repository) after every change
 - [ ] Direct management API and Git configuration: not available on v2, nothing
   to turn off
+
+## Agent client, measured
+
+Read from `AppRequests` (`Request-User-Agent`, `Request-X-Agent-Client`) and the
+`Agent Client` dimension of `AppMetrics`, 7 days to 2026-12-01, all four
+gateways. The code is `51f3450` (merged to `main` on 2026-11-26): five policies
+set `agentClient`, `loggedRequestHeaders` in `modules/api.bicep` copies the two
+headers.
+
+- **Deployed everywhere:** all five inference APIs of Classic prod and dev and of
+  v2 prod and dev carry the `agentClient` block and log both headers.
+- **The patterns match real traffic** (Classic prod, requests by raw string and
+  token rows by class): Claude Code `claude-cli/...` (cli, sdk-cli, cron, desktop)
+  23,529 and `claude` 22,911; opencode 2 `opencode/latest/2.x/...` (cli, desktop,
+  openchamber) 11,187 and `opencode2` 11,134; opencode 1 `opencode/1.x ai-sdk/...`
+  2,546 and `opencode` 2,557; Codex `codex-tui/...` 128 and `codex` 15. On v2
+  prod `codex_exec/...` and `codex-cli` also fall into `codex`. The SDKs
+  (`python-requests`, `Anthropic`, `OpenAI`) and scripts are `other`.
+- **`X-Agent-Client` is almost never sent:** 1 request on Classic prod, 10 on
+  Classic dev, 0 on v2. The classification is the `User-Agent`. Managed hosts
+  could send the header (the `compliance` role templates), but it would add no
+  information: the policy accepts only the four known names. The opencode 1 and
+  2 split depends on the version in the string (`opencode/latest/2.`), so check
+  that `other` does not grow when a new major version ships.
+- **Empty `Agent Client` on Classic prod** (115,327 token rows) are rows from
+  before 2026-11-26, when the dimension did not exist.
+- **Codex:** 128 requests against 15 token rows. Probably requests without
+  tokens (model lists, failures); not checked.
+- **About half of `AppRequests` has no `User-Agent`, and it is not a gateway
+  request:** every such row is `load_request_body`, the request body log
+  function writing its own telemetry to the same Application Insights (82 per
+  minute on Classic prod, 0.4 on v2 prod). Every gateway request, on every API
+  and of every result, has a `User-Agent`. A query that counts gateway requests
+  from `AppRequests` must filter `isnotempty(Properties["API Name"])`. The
+  dashboard does not read `AppRequests`.
 
 ## Activity log alerts
 
