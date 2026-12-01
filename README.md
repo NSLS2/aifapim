@@ -636,8 +636,8 @@ Each key (and each Entra caller without a key) has a token quota per UTC day
 tokens and shared by every LLM API. The values are in millions of tokens. When a
 quota is used up the gateway answers **403** with a message that names both
 limits and when they reset (00:00 UTC, which is 19:00 EST, and the 1st of the
-month); a 429 is the separate per-minute limit and is worth retrying. Each
-response carries `remaining-daily-tokens` and `remaining-monthly-tokens`.
+month); a 429 is the separate per-minute limit and is worth retrying. Cache
+reads and cache writes are not counted.
 
 The counters are per gateway. Image and audio requests carry no tokens and are
 not counted. An alert (`modules/token-usage-alert.bicep`) mails the gateway's

@@ -68,8 +68,8 @@
              log, so a refused request is not stored. Not for images or audio, which carry no tokens. -->
         <choose>
             <when condition="@(!context.Request.Url.Path.Contains(&quot;/images/&quot;) &amp;&amp; !context.Request.Url.Path.Contains(&quot;/audio/&quot;))">
-                <azure-openai-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_DAY__" token-quota-period="Daily" estimate-prompt-tokens="false" remaining-quota-tokens-header-name="remaining-daily-tokens" />
-                <azure-openai-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_MONTH__" token-quota-period="Monthly" estimate-prompt-tokens="false" remaining-quota-tokens-header-name="remaining-monthly-tokens" />
+                <azure-openai-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_DAY__" token-quota-period="Daily" estimate-prompt-tokens="true" />
+                <azure-openai-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_MONTH__" token-quota-period="Monthly" estimate-prompt-tokens="true" />
             </when>
         </choose>
         <!-- __REQUEST_LOG__ -->

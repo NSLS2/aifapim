@@ -19,7 +19,7 @@
                     <set-header name="Content-Type" exists-action="override">
                         <value>application/json</value>
                     </set-header>
-                    <set-body>{"type":"error","error":{"type":"permission_error","code":"token_quota_exceeded","message":"Token quota reached for this key. The limits are __TOKEN_QUOTA_PER_DAY__ million tokens a day (resets at 00:00 UTC) and __TOKEN_QUOTA_PER_MONTH__ million a month (resets on the 1st, 00:00 UTC). The response headers remaining-daily-tokens and remaining-monthly-tokens show what is left."}}</set-body>
+                    <set-body>{"type":"error","error":{"type":"permission_error","code":"token_quota_exceeded","message":"Token quota reached for this key. The limits are __TOKEN_QUOTA_PER_DAY__ million tokens a day (resets at 00:00 UTC) and __TOKEN_QUOTA_PER_MONTH__ million a month (resets on the 1st, 00:00 UTC)."}}</set-body>
                 </return-response>
             </when>
         </choose>

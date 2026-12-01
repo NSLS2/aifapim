@@ -905,12 +905,14 @@ step if this happens again.
   refused request is not stored (a client that keeps retrying would otherwise
   fill the log), and they are skipped for image and audio requests, like the
   per-minute limit.
-- `estimate-prompt-tokens` is `false` on the quota elements: the counters use
-  the usage the model reports, streamed calls are estimated anyway, and the
-  prompt is not parsed three times. The quota can be passed by the requests that
-  are in flight when it runs out, which is a few requests.
-- The response carries `remaining-daily-tokens` and `remaining-monthly-tokens`
-  (an estimate that is more accurate near the end).
+- `estimate-prompt-tokens` is `true` on the quota elements, as on the
+  per-minute limit. With `false` the Anthropic API was not counted at all on
+  dev (see the test below). The counters take the usage the model reports once
+  the response is in, so the requests that are in flight when the quota runs out
+  can pass it, which is a few requests.
+- Cache reads and cache writes are not counted: a call with 32,203 cache read
+  tokens consumed 19 tokens on the per-minute limit, which uses the same
+  counting.
 - An exhausted quota is a **403**, not a 429. The service-level policy
   (`Global_Policy.xml`, v2 only) turns a 403 from a token-limit policy into a
   JSON body that both the Anthropic and the OpenAI SDKs show (`error.message`):
@@ -926,38 +928,49 @@ step if this happens again.
   or Entra object id; the Token usage dashboard shows who). The query was run
   against Classic prod and v2 prod on 1 December: the job's key at 847 million,
   the next key at 59 million, nothing on v2.
+- No remaining-quota header is sent: `remaining-quota-tokens-header-name`
+  produced none on any API (tested on dev with `estimate-prompt-tokens` false),
+  so the 403 message does not refer to one.
 - `tests/policy/caller-policy-test.ps1` checks that the three policies hold the
   same two counters in the right place and that the service-level policy builds
   the message after the event.
 
-**Not verified, test on dev first** (with small values, for example
-`--parameters tokenQuotaPerDayMillions=1 tokenQuotaPerMonthMillions=3`):
+**Tested on dev, 1 December 2026** (deployed 11:22 EST with 1 million a day
+and 3 million a month, probes in `Scratch/aifapimv2-quota-probe.py`):
 
-- [ ] That `azure-openai-token-limit` takes `token-quota` and
-      `token-quota-period` (the docs page of that policy redirects to
-      `llm-token-limit`); if the deployment refuses it, use `llm-token-limit` in
-      the AOAI policy.
-- [ ] The `Source` and `Reason` that a quota 403 logs in the security events.
-      The service-level policy matches a source that contains `token-limit` and
-      the status 403; adjust it to what is logged.
-- [ ] That the 403 body reaches Claude Code, opencode, Codex and the Anthropic
-      and OpenAI SDKs and is shown as the message, and that none of them retries
-      it.
-- [ ] Plain and streamed calls on all three APIs count, and the remaining
-      headers fall.
-- [ ] Whether cache reads count toward the quota (the docs say only prompt and
-      completion tokens). If they do, a heavy cache user with about 1,000
-      million cache reads a day would be stopped at 250 million.
+- [x] `azure-openai-token-limit` takes `token-quota` and `token-quota-period`.
+- [x] A used-up quota answers 403 with the readable body on all three APIs,
+      from one shared budget: after the OpenAI v1 API was refused, Anthropic and
+      the Azure OpenAI chat route were refused too. The service-level policy
+      matched (a source that contains `token-limit` and the status 403). The
+      exact `Reason` was not read.
+- [x] The 403 body is the shape both SDKs read (`error.message`). Not yet
+      tried with Claude Code, opencode, Codex or the SDKs themselves, nor that
+      none of them retries it.
+- [x] Cache reads and cache writes do not count (above).
+- [x] **The Anthropic API did not count with `estimate-prompt-tokens` false**
+      (741,000 Anthropic prompt tokens in the dev metrics, 980,000 on the OpenAI
+      routes, and the quota of 1 million refused only after the OpenAI calls).
+      With `true` it counts: retested at 12:03 EST with 2 million a day, an
+      Anthropic-only loop of 32,000-token calls was refused after 290,000
+      tokens, which only happens if they are in the counter (it still held about
+      1.7 million from the first test, so the exact amount is not checked; a
+      clean day would show it). A request is refused when the counter plus its
+      estimated prompt would pass the quota, so a tiny call can still pass just
+      under the limit. The model side has its own limit (Foundry, 100,000
+      uncached input tokens a minute for `claude-haiku-5-5`, a 429), so a probe
+      sends about three calls of 32,000 tokens a minute.
 - [ ] Which of the two quotas answers when both are exhausted, and that both
-      reset.
+      reset (the daily one at 00:00 UTC).
+- [ ] That none of the clients retries the 403, and what they show.
 - [ ] On Classic, whether the Anthropic API counts at all: the policy comment
       says Classic does not read `output_tokens` from Anthropic, and Microsoft
       lists the Anthropic Messages API for the v2 tiers. If it counts input
       only, 250 million input tokens is still a lot for the job above (about 470
       million a day), but a smaller share of its cost.
-- [ ] The alert in the prod stack: that it creates (the query is checked on both
-      prod workspaces) and sends a mail when a test threshold is crossed
-      (`weightedTokenThresholdMillions`).
+- [ ] The alert in the prod stack: that it creates (it did on dev, enabled,
+      hourly over 24 hours, threshold 350) and sends a mail when a test
+      threshold is crossed (`weightedTokenThresholdMillions`).
 
 **Roll-out.** Dev v2 with small values, announce, prod v2 with 250 and 3,000,
 then Classic (`aifapim.bicep`; the alert alone is enough until then if the
