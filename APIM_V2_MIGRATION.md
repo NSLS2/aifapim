@@ -963,11 +963,16 @@ and 3 million a month, probes in `Scratch/aifapimv2-quota-probe.py`):
 - [ ] Which of the two quotas answers when both are exhausted, and that both
       reset (the daily one at 00:00 UTC).
 - [ ] That none of the clients retries the 403, and what they show.
-- [ ] On Classic, whether the Anthropic API counts at all: the policy comment
-      says Classic does not read `output_tokens` from Anthropic, and Microsoft
-      lists the Anthropic Messages API for the v2 tiers. If it counts input
-      only, 250 million input tokens is still a lot for the job above (about 470
-      million a day), but a smaller share of its cost.
+- [x] On Classic the Anthropic API counts too: Classic dev, deployed with 1
+      million a day, an Anthropic-only loop of 32,000-token calls was let
+      through to 999,208 tokens and refused at call 33 (1,031,444 sent), and the
+      OpenAI v1 API was refused after it, so the budget is shared there too. The
+      refusal is APIM's own text (`Token quota is exceeded. Try again in 5
+      hours, 15 minutes, and 32 seconds.`, which counts down to 00:00 UTC), not
+      the JSON message of v2, because Classic has no service-level policy. The
+      Classic dev deployment first failed on a model past its deprecation date
+      (`claude-sonnet-4-5`, removed from the Classic parameter files; see
+      `aifapim-config/AGENTS.md`), which the prod stack would have hit too.
 - [ ] The alert in the prod stack: that it creates (it did on dev, enabled,
       hourly over 24 hours, threshold 350) and sends a mail when a test
       threshold is crossed (`weightedTokenThresholdMillions`).
