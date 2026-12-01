@@ -137,6 +137,16 @@
                 return &quot;&quot;;
             }
         }" />
+        <!-- Token quotas per caller (key, or Entra object id), one budget across all LLM APIs: the same two
+             counters in every API policy. An exhausted quota answers 403, not 429; the service-level
+             policy turns that into a readable message. Counted per gateway. Kept before the request
+             log, so a refused request is not stored. Not for images or audio, which carry no tokens. -->
+        <choose>
+            <when condition="@(!context.Request.Url.Path.Contains(&quot;/images/&quot;))">
+                <llm-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_DAY__" token-quota-period="Daily" estimate-prompt-tokens="false" remaining-quota-tokens-header-name="remaining-daily-tokens" />
+                <llm-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_MONTH__" token-quota-period="Monthly" estimate-prompt-tokens="false" remaining-quota-tokens-header-name="remaining-monthly-tokens" />
+            </when>
+        </choose>
         <!-- __REQUEST_LOG__ -->
         <!-- Fail over to the secondary region only for models deployed there.
              aifapim.bicep fills in the model list below at deploy time, as

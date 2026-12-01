@@ -73,6 +73,13 @@ param imageRequestsPerMinute = 10
 // One counter per caller, shared by the audio routes. Default 10.
 param audioRequestsPerMinute = 10
 
+// ---- Token quotas per caller (millions of tokens) ----
+// Prompt plus completion tokens per key (or Entra object id), shared by every LLM
+// API, counted per gateway. Over the quota the gateway answers 403. The day resets
+// at 00:00 UTC, the month on the 1st. Defaults 250 and 3000.
+param tokenQuotaPerDayMillions = 250
+param tokenQuotaPerMonthMillions = 3000
+
 // ---- APIM product ----
 // All three APIs (azure-openai-service-api, azure-openai-v1-messages-api,
 // anthropic-service-api) are grouped under this product. The same value is

@@ -628,6 +628,24 @@ Things to know:
   role as well, so widening access later is a role assignment, not a gateway
   deployment. Nothing here lists users.
 
+## Token quotas
+
+Each key (and each Entra caller without a key) has a token quota per UTC day
+(`tokenQuotaPerDayMillions`, default 250) and per calendar month
+(`tokenQuotaPerMonthMillions`, default 3000), counted in prompt plus completion
+tokens and shared by every LLM API. The values are in millions of tokens. When a
+quota is used up the gateway answers **403** with a message that names both
+limits and when they reset (00:00 UTC, which is 19:00 EST, and the 1st of the
+month); a 429 is the separate per-minute limit and is worth retrying. Each
+response carries `remaining-daily-tokens` and `remaining-monthly-tokens`.
+
+The counters are per gateway. Image and audio requests carry no tokens and are
+not counted. An alert (`modules/token-usage-alert.bicep`) mails the gateway's
+action group when one key uses more than 350 million weighted tokens in 24
+hours, so a runaway job is seen before it reaches the quota. For the reasoning,
+the numbers behind the defaults and what is still to be tested, see
+`APIM_V2_MIGRATION.md` ("Token quotas").
+
 ## Token Usage Analytics
 
 Token usage for the LLM APIs published through this gateway is captured in

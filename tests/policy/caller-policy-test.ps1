@@ -77,6 +77,19 @@ foreach ($name in $inference) {
         Check ($text.Contains('name="isAudioRequest"') -and $text.Contains('name="Audio Count"')) ('{0}: skips the token limit for audio and counts audio requests' -f $name)
     }
 }
+# The three LLM policies hold one daily and one monthly token quota per caller, with the same
+# counter keys so the budget is shared across the APIs, placed after usageId and before the
+# request log, so a refused request is not stored.
+foreach ($name in $inference | Where-Object { $_ -match '^(AOAI|OpenAIv1|Anthropic)' }) {
+    $text = Get-Content -Raw (Join-Path $PolicyDir $name)
+    $day = $text.IndexOf('counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_DAY__" token-quota-period="Daily"')
+    $month = $text.IndexOf('counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_MONTH__" token-quota-period="Monthly"')
+    $log = $text.IndexOf('<!-- __REQUEST_LOG__ -->')
+    Check (($day -gt $text.IndexOf('name="usageId"')) -and ($month -gt $day) -and ($month -lt $log)) ('{0}: daily and monthly token quota, keyed day:usageId and month:usageId, before the request log' -f $name)
+}
+$global = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
+Check ($global.Contains('Source.Contains(&quot;token-limit&quot;)') -and $global.Contains('StatusCode == 403') -and $global.IndexOf('__SECURITY_EVENT__') -lt $global.IndexOf('<return-response>')) 'Global_Policy.xml: a token quota 403 gets a readable body, after the security event is logged'
+
 # The request body log stores no audio: an audio upload is replaced by one text line.
 $logText = Get-Content -Raw (Join-Path $PolicyDir 'RequestBodyLog_Fragment.xml')
 Check ($logText.Contains('Path.Contains(&quot;/audio/&quot;)') -and $logText.Contains('audio upload not stored')) 'RequestBodyLog_Fragment.xml: audio uploads are not stored'

@@ -613,6 +613,18 @@ Fetch the keys with
     `formFields` reader as the MAI policy, so a prompt that imitates a
     `model` part is not taken for it (verified on dev, 2026-11-14: such an
     edit was recorded as `gpt-image-2.5-flare`).
+  - **Token quotas per caller** (`tokenQuotaPerDayMillions` 250,
+    `tokenQuotaPerMonthMillions` 3000, in millions so a bicep `int` stays
+    inside 32 bits): the AOAI, v1 and Anthropic policies each hold the same two
+    token-limit elements, with the counter key `day:` or `month:` followed by
+    `usageId`, so one budget per caller covers all the LLM APIs. They sit
+    after `usageId` and before the request body log (a refused request is not
+    stored) and are skipped for images and audio. A used-up quota is a 403
+    (a 429 is the per-minute limit); `Global_Policy.xml` (v2 only) turns it
+    into a readable JSON body after the security event is logged. The numbers
+    are chosen from 30 days of usage and what is still untested on dev is in
+    `APIM_V2_MIGRATION.md` ("Token quotas"). `modules/token-usage-alert.bicep`
+    is the early warning (350 million weighted tokens in 24 hours).
   - **Image requests are limited per caller** (`imageRequestsPerMinute`,
     default 10 per minute), because the token limit does not cover them. The
     AOAI (paths with `/images/`), v1 (same), Black Forest Labs and MAI policies

@@ -44,6 +44,7 @@ request as work lands.
 | Activity log alerts (`modules/activity-alerts.bicep`) | Replayed against 2026-11-25 to 28 (26 alerts); deployed 2026-11-28 and tested by hand. In the prod stack, watching both gateways |
 | Prod stack (`aifapimv2`) | Deployed 2026-11-28 (`rg-aifapimv2-prod-1`, gateway `apim-v2-f7twbjmua4ieg`, zone redundant, public access Disabled, CanNotDelete lock): gateway, Front Door with four names, WAF, security events, request body log, Activity log alerts. Health probes pass (2026-11-29). Not yet in use: pilot users, the caller matrix from off site and the smoke test by host name are open |
 | Agent client in the logs and token metrics | Live on Classic prod and dev and on v2 prod and dev (since 2026-11-26 and 27), in all five inference APIs. Real traffic matches the patterns: Claude Code, opencode 1 and 2, Codex. See "Agent client, measured" |
+| Token quotas and the usage alert | Built on this branch, not deployed: a daily (250 million) and a monthly (3,000 million) token quota per key in the three LLM policies, a readable 403 message in the service-level policy, and an alert at 350 million weighted tokens in 24 hours (`modules/token-usage-alert.bicep`). See "Token quotas" |
 
 ## Why, and what Microsoft gives us
 
@@ -313,7 +314,7 @@ Answers have no write-once copy (see the follow-up page).
 | LLM07 System prompt leakage | Prompts are stored write-once with restricted access; the gateway adds none of its own. |
 | LLM08 Vector and embedding weaknesses | Not at the gateway; embeddings are proxied as they come. |
 | LLM09 Misinformation | The user and the application. |
-| LLM10 Unbounded consumption | The gateway: token limit per key, image and audio request limits, the Front Door rate limit, per-key anomaly alerts (planned). |
+| LLM10 Unbounded consumption | The gateway: a token rate limit and daily and monthly token quotas per key ("Token quotas"), image and audio request limits, the Front Door rate limit, and an alert on one key's tokens in 24 hours. |
 
 The follow-up work is in `aifapim-config/docs/llm-security-follow-up.md`.
 
@@ -588,6 +589,8 @@ To do:
 - [x] Network, gateway and Front Door for `aifapimv2` (deployed 2026-11-28)
 - [ ] Same tests with pilot users: the caller matrix from off site, the smoke
   test by host name, `test-v2-prod`
+- [ ] Token quotas and the usage alert: tested on dev with small values, then
+  deployed to the prod stack ("Token quotas")
 
 ### Phase 5: move users
 
@@ -701,8 +704,9 @@ Governance and recovery:
 - [ ] CanNotDelete lock and tags on both resource groups
 - [ ] Decide request and response validation: a cap on the request body size
   and removal of backend headers from responses
-- [ ] Later: a real per-key ceiling (tokens per minute is 10,000,000 today, so
-  it limits nothing)
+- [ ] A real per-key ceiling: daily and monthly token quotas and an alert on a
+  key's weighted tokens in 24 hours (built; "Token quotas" below). The per-minute
+  limit stays at 10,000,000 and limits nothing
 - [ ] Zone redundancy for prod (`zoneRedundant`, set when the instance is created)
 - [ ] The v2 tiers have no backup and restore: the configuration is this
   repository, and the subscription keys are kept as an encrypted snapshot
@@ -844,6 +848,123 @@ Facts to know:
 - **Test a group without an alert:** `POST .../actionGroups/<name>/createNotifications`
   with `{"alertType":"logalertv2","emailReceivers":[{...}]}`, where the receiver
   is the existing one with its exact name and settings.
+
+## Token quotas
+
+**Why.** On 28 November one personal key (object id `a42a9971...`) started an
+unattended job on the Anthropic API (the Anthropic Python SDK,
+`claude-fable-5-2`, no prompt caching, one address in the NAT pool): 222,000
+requests and 1.26 billion tokens in two days, about 99.7 percent of the `other`
+tools' input and 95 to 99 percent of the pooled `claude-foundry-hosted` meter.
+That is roughly $460 an hour while it runs and $7,000 to $11,000 a day. The only
+limit was 10,000,000 tokens a minute per key, which the job never came near (it
+peaked at about 1.2 million). The limit that matters is over a day, because the
+job runs all day and a normal user's busiest hour looks like the job's.
+
+**What normal use looks like** (Classic prod, 27 August to 1 December 2026,
+about 100 keys; tokens are input plus output, as the policy counts them;
+weighted tokens count input 1, cache read 0.1, cache write 1.25, output 5, as
+the cost panels do):
+
+| | Busiest normal key | The job above, busy days |
+| --- | --- | --- |
+| Tokens in one day | 173 million | 600 to 1,063 million |
+| Weighted tokens in one day | 281 million | 1,425 to 1,526 million |
+| Weighted tokens in one rolling 24 hours | 281 million | about 1,500 million |
+| Tokens in one calendar month | 1,852 million (September) | 4,038 million (November) |
+| Estimated cost per day | up to about $380 (the heaviest cache user) | $7,100 to $11,100 |
+
+**The limits** (`tokenQuotaPerDayMillions` 250 and `tokenQuotaPerMonthMillions`
+3000 in `aifapim.bicep` and `aifapimv2.bicep`; the values are in millions
+because a bicep `int` parameter can be limited to 32 bits by some tools, and are
+written into the policies with `000000` appended):
+
+| Limit | Value | Normal use | The job |
+| --- | --- | --- | --- |
+| Daily token quota per key | 250 million tokens | 45 percent above the busiest normal day | stopped on 26, 27, 28, 29 and 30 November, after about 6 hours on a busy day |
+| Monthly token quota per key | 3,000 million tokens | 60 percent above the busiest normal month | would have been stopped on 29 November, and with the daily quota in front at most 6 days of it in a month |
+| Alert | 350 million weighted tokens in 24 hours, checked hourly | 25 percent above the busiest normal day | fires within 4 to 6 hours of a busy day |
+
+At the job's mix of output and input (3:1) 250 million tokens a day is about
+$4,000 and 3,000 million a month about $48,000 of `claude-fable-5-2`, so the
+quota is a backstop that prevents a $10,000 day and the alert is what gets a
+person to look within hours. The quota counts tokens, not dollars, so it cannot
+tell a cheap model from an expensive one; a separate quota per model is the next
+step if this happens again.
+
+**How it is wired.**
+
+- The three LLM policies (`AOAI_`, `OpenAIv1Messages_`,
+  `Anthropic_Policy-...xml`) each hold two elements next to the existing
+  per-minute limit: `token-quota-period="Daily"` with the counter key `day:`
+  plus `usageId` and `token-quota-period="Monthly"` with `month:` plus
+  `usageId`. `usageId` is the subscription, or the Entra object id of a keyless
+  caller, so one budget covers all the APIs and Entra callers get the same
+  quota. The elements are `llm-token-limit`, and `azure-openai-token-limit` in
+  the AOAI policy. They sit after `usageId` and before the request log, so a
+  refused request is not stored (a client that keeps retrying would otherwise
+  fill the log), and they are skipped for image and audio requests, like the
+  per-minute limit.
+- `estimate-prompt-tokens` is `false` on the quota elements: the counters use
+  the usage the model reports, streamed calls are estimated anyway, and the
+  prompt is not parsed three times. The quota can be passed by the requests that
+  are in flight when it runs out, which is a few requests.
+- The response carries `remaining-daily-tokens` and `remaining-monthly-tokens`
+  (an estimate that is more accurate near the end).
+- An exhausted quota is a **403**, not a 429. The service-level policy
+  (`Global_Policy.xml`, v2 only) turns a 403 from a token-limit policy into a
+  JSON body that both the Anthropic and the OpenAI SDKs show (`error.message`):
+  the two limits and when each resets. It runs after the security event, which
+  logs the original status and the error source and reason, so quota hits can be
+  counted. Classic has no service-level policy and gives APIM's own 403 text.
+- Windows are fixed and start on the UTC hour boundary: the day resets at 00:00
+  UTC (19:00 EST), the month on the 1st at 00:00 UTC.
+- Counters are kept per gateway, so during the parallel run a caller who uses
+  both Classic and v2 has both allowances. That ends at the cutover.
+- `modules/token-usage-alert.bicep` (both stacks, mailing the gateway's action
+  group) runs every hour over 24 hours, one alert per `Key` (the subscription id
+  or Entra object id; the Token usage dashboard shows who). The query was run
+  against Classic prod and v2 prod on 1 December: the job's key at 847 million,
+  the next key at 59 million, nothing on v2.
+- `tests/policy/caller-policy-test.ps1` checks that the three policies hold the
+  same two counters in the right place and that the service-level policy builds
+  the message after the event.
+
+**Not verified, test on dev first** (with small values, for example
+`--parameters tokenQuotaPerDayMillions=1 tokenQuotaPerMonthMillions=3`):
+
+- [ ] That `azure-openai-token-limit` takes `token-quota` and
+      `token-quota-period` (the docs page of that policy redirects to
+      `llm-token-limit`); if the deployment refuses it, use `llm-token-limit` in
+      the AOAI policy.
+- [ ] The `Source` and `Reason` that a quota 403 logs in the security events.
+      The service-level policy matches a source that contains `token-limit` and
+      the status 403; adjust it to what is logged.
+- [ ] That the 403 body reaches Claude Code, opencode, Codex and the Anthropic
+      and OpenAI SDKs and is shown as the message, and that none of them retries
+      it.
+- [ ] Plain and streamed calls on all three APIs count, and the remaining
+      headers fall.
+- [ ] Whether cache reads count toward the quota (the docs say only prompt and
+      completion tokens). If they do, a heavy cache user with about 1,000
+      million cache reads a day would be stopped at 250 million.
+- [ ] Which of the two quotas answers when both are exhausted, and that both
+      reset.
+- [ ] On Classic, whether the Anthropic API counts at all: the policy comment
+      says Classic does not read `output_tokens` from Anthropic, and Microsoft
+      lists the Anthropic Messages API for the v2 tiers. If it counts input
+      only, 250 million input tokens is still a lot for the job above (about 470
+      million a day), but a smaller share of its cost.
+- [ ] The alert in the prod stack: that it creates (the query is checked on both
+      prod workspaces) and sends a mail when a test threshold is crossed
+      (`weightedTokenThresholdMillions`).
+
+**Roll-out.** Dev v2 with small values, announce, prod v2 with 250 and 3,000,
+then Classic (`aifapim.bicep`; the alert alone is enough until then if the
+Anthropic quota does not count). After that: a "keys near their quota" table on
+the dashboard, a section in the README on the quotas and how to ask for more,
+and an exception list (a named value of subscription id to quota, read by the
+policy) only if someone needs one.
 
 ## Open questions
 
