@@ -44,7 +44,7 @@ request as work lands.
 | Activity log alerts (`modules/activity-alerts.bicep`) | Replayed against 2026-11-25 to 28 (26 alerts); deployed 2026-11-28 and tested by hand. In the prod stack, watching both gateways |
 | Prod stack (`aifapimv2`) | Deployed 2026-11-28 (`rg-aifapimv2-prod-1`, gateway `apim-v2-f7twbjmua4ieg`, zone redundant, public access Disabled, CanNotDelete lock): gateway, Front Door with four names, WAF, security events, request body log, Activity log alerts. Health probes pass (2026-11-29). Not yet in use: pilot users, the caller matrix from off site and the smoke test by host name are open |
 | Agent client in the logs and token metrics | Live on Classic prod and dev and on v2 prod and dev (since 2026-11-26 and 27), in all five inference APIs. Real traffic matches the patterns: Claude Code, opencode 1 and 2, Codex. See "Agent client, measured" |
-| Token quotas and the usage alert | Built on this branch, not deployed: a daily (250 million) and a monthly (3,000 million) token quota per key in the three LLM policies, a readable 403 message in the service-level policy, and an alert at 350 million weighted tokens in 24 hours (`modules/token-usage-alert.bicep`). See "Token quotas" |
+| Token quotas and the usage alert | Tested on both dev gateways (v2 dev 1 December, Classic dev 1 December), deployed to v2 prod and Classic prod on 2 December 2026: 250 million tokens a day and 3,000 million a month per key, a readable 403 on v2, and an alert at 350 million weighted tokens in 24 hours (`Token-Usage-Per-Key-...` in both stacks). See "Token quotas" |
 
 ## Why, and what Microsoft gives us
 
@@ -589,8 +589,8 @@ To do:
 - [x] Network, gateway and Front Door for `aifapimv2` (deployed 2026-11-28)
 - [ ] Same tests with pilot users: the caller matrix from off site, the smoke
   test by host name, `test-v2-prod`
-- [ ] Token quotas and the usage alert: tested on dev with small values, then
-  deployed to the prod stack ("Token quotas")
+- [x] Token quotas and the usage alert: tested on dev with small values, then
+  deployed to the prod stacks on 2 December ("Token quotas")
 
 ### Phase 5: move users
 
@@ -704,9 +704,10 @@ Governance and recovery:
 - [ ] CanNotDelete lock and tags on both resource groups
 - [ ] Decide request and response validation: a cap on the request body size
   and removal of backend headers from responses
-- [ ] A real per-key ceiling: daily and monthly token quotas and an alert on a
-  key's weighted tokens in 24 hours (built; "Token quotas" below). The per-minute
-  limit stays at 10,000,000 and limits nothing
+- [x] A real per-key ceiling: daily and monthly token quotas and an alert on a
+  key's weighted tokens in 24 hours (deployed to both prod stacks on 2 December;
+  "Token quotas" below). The per-minute limit stays at 10,000,000 and limits
+  nothing
 - [ ] Zone redundancy for prod (`zoneRedundant`, set when the instance is created)
 - [ ] The v2 tiers have no backup and restore: the configuration is this
   repository, and the subscription keys are kept as an encrypted snapshot
@@ -977,12 +978,19 @@ and 3 million a month, probes in `Scratch/aifapimv2-quota-probe.py`):
       hourly over 24 hours, threshold 350) and sends a mail when a test
       threshold is crossed (`weightedTokenThresholdMillions`).
 
-**Roll-out.** Dev v2 with small values, announce, prod v2 with 250 and 3,000,
-then Classic (`aifapim.bicep`; the alert alone is enough until then if the
-Anthropic quota does not count). After that: a "keys near their quota" table on
-the dashboard, a section in the README on the quotas and how to ask for more,
-and an exception list (a named value of subscription id to quota, read by the
-policy) only if someone needs one.
+**Roll-out.** Done on 2 December 2026, after the dev tests: v2 prod and then
+Classic prod, from `aifapim-config` (`aifapimv2.bicepparam`, then
+`aifapim.bicepparam`). The what-if before it showed no deletes and nothing
+beyond the quotas and the alert (31 product-to-API creates are what-if noise).
+Read back afterwards: the three API policies hold 250,000,000 and
+3,000,000,000, the v2 service policy holds the message, both alerts are enabled
+at 350, the v2 prod health probes pass and one small Anthropic call works on
+each gateway. Still to do: restore the two dev gateways to the normal values
+(they hold the test values), a clean-day count of an Anthropic-only loop on v2,
+a test of what Claude Code, opencode and Codex show on a 403, a mail test of the
+alert, a "keys near their quota" table on the dashboard, a section for users
+on how to ask for more, and an exception list (a named value of subscription
+id to quota, read by the policy) only if someone needs one.
 
 ## Open questions
 
