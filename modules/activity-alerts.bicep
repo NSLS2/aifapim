@@ -87,7 +87,7 @@ resource rule 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
     criteria: {
       allOf: [
         {
-          query: replace(replace(loadTextContent('activity-alerts.kql'), '__GROUPS__', toLower(string(watchedResourceGroups))), '__EXPORT_SETTING__', exportSettingName)
+          query: replace(replace(loadTextContent('activity-alerts.kql'), '__GROUPS__', toLower(string(watchedResourceGroups))), '__EXPORT_SETTING__', toLower(exportSettingName))
           timeAggregation: 'Count'
           operator: 'GreaterThan'
           threshold: 0
