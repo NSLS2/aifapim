@@ -1,0 +1,27 @@
+<policies>
+    <inbound>
+    </inbound>
+    <backend>
+        <forward-request />
+    </backend>
+    <outbound>
+        <!-- __SECURITY_EVENT__ -->
+    </outbound>
+    <on-error>
+        <!-- __SECURITY_EVENT__ -->
+        <!-- An exhausted token quota is a 403 from the token-limit policy (a rate limit is a 429 and is left
+             alone). The event above has already logged the original status and error source. The body suits
+             both the Anthropic and the OpenAI SDKs, which show error.message. -->
+        <choose>
+            <when condition="@(context.LastError != null &amp;&amp; context.LastError.Source != null &amp;&amp; context.LastError.Source.Contains(&quot;token-limit&quot;) &amp;&amp; context.Response != null &amp;&amp; context.Response.StatusCode == 403)">
+                <return-response>
+                    <set-status code="403" reason="Token quota reached" />
+                    <set-header name="Content-Type" exists-action="override">
+                        <value>application/json</value>
+                    </set-header>
+                    <set-body>{"type":"error","error":{"type":"permission_error","code":"token_quota_exceeded","message":"Token quota reached for this key. The limits are __TOKEN_QUOTA_PER_DAY__ million tokens a day (resets at 00:00 UTC) and __TOKEN_QUOTA_PER_MONTH__ million a month (resets on the 1st, 00:00 UTC)."}}</set-body>
+                </return-response>
+            </when>
+        </choose>
+    </on-error>
+</policies>

@@ -52,6 +52,12 @@
                 return &quot;false&quot;;
             }
         }" />
+        <!-- Token quotas per caller (key, or Entra object id), one budget across all LLM APIs: the same two
+             counters in every API policy. An exhausted quota answers 403, not 429; the service-level
+             policy turns that into a readable message. Counted per gateway. Kept before the request
+             log, so a refused request is not stored. -->
+        <llm-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_DAY__" token-quota-period="Daily" estimate-prompt-tokens="true" />
+        <llm-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_MONTH__" token-quota-period="Monthly" estimate-prompt-tokens="true" />
         <!-- __REQUEST_LOG__ -->
         <!-- __CLAUDE_AUTO__ -->
         <!-- Fail over to the secondary region only for models deployed there.

@@ -99,6 +99,14 @@ param imageRequestsPerMinute int = 10
 @minValue(1)
 param audioRequestsPerMinute int = 10
 
+@description('Token quota per caller per UTC day, in millions of tokens (prompt plus completion, as the token limit policy counts them), keyed by subscription or, for a keyless caller, by the token object id, and shared by every LLM API. Over the quota the gateway answers 403; it resets at 00:00 UTC. Counted per gateway. Millions, so the number stays inside the 32-bit range that some tools put on an int parameter.')
+@minValue(1)
+param tokenQuotaPerDayMillions int = 250
+
+@description('Token quota per caller per calendar month (UTC), in millions of tokens, counted like the daily quota. Over the quota the gateway answers 403; it resets on the 1st at 00:00 UTC.')
+@minValue(1)
+param tokenQuotaPerMonthMillions int = 3000
+
 @description('Host suffix of the model accounts for the Black Forest Labs provider route (FLUX.2-pro). Both are private-endpoint names with a private DNS zone. Microsoft documents api.cognitive.microsoft.com, but that name does not exist for these accounts.')
 @allowed([
   'cognitiveservices.azure.com'
@@ -154,9 +162,6 @@ param usageTrace bool = false
 
 @description('CIDR of the subnet created in regions[0]\'s virtual network for the request log function (at least a /27, inside regions[0].vnetAddressPrefix). Required when requestBodyLogging is true.')
 param requestLogSubnetIPPrefix string = ''
-
-@description('Object ID of the Entra group that may read the stored request bodies (Storage Blob Data Reader and Log Analytics Reader). Leave empty to skip the assignments.')
-param requestLogReaderGroupObjectId string = ''
 
 @description('Public IPv4 addresses or CIDR ranges allowed to read the request body blobs from outside the VNet. Empty means private endpoint access only.')
 param requestLogReaderIps array = []
@@ -220,7 +225,7 @@ var requestLogXml = requestBodyLogging ? replace(replace(loadTextContent('apim_p
 // marker, before the request body log, when usageTrace is true.
 var usageTraceXml = usageTrace ? loadTextContent('apim_policies/UsageTrace_Fragment.xml') : ''
 var inboundLogXml = '${usageTraceXml}${requestLogXml}'
-var openApiXml = replace(replace(replace(replace(replace(replace(replace(replace(loadTextContent('apim_policies/AOAI_Policy-Managed_Identity_with_Retry_MultiRegion.xml'), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__AUDIO_REQUESTS_PER_MINUTE__', string(audioRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList)
+var openApiXml = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(loadTextContent('apim_policies/AOAI_Policy-Managed_Identity_with_Retry_MultiRegion.xml'), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__AUDIO_REQUESTS_PER_MINUTE__', string(audioRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList), '__TOKEN_QUOTA_PER_DAY__', '${tokenQuotaPerDayMillions}000000'), '__TOKEN_QUOTA_PER_MONTH__', '${tokenQuotaPerMonthMillions}000000')
 
 // Anthropic API policy (multi-region retry variant).
 // The claude-auto block (apim_policies/ClaudeAuto_Fragment.xml) replaces the
@@ -229,10 +234,10 @@ var openApiXml = replace(replace(replace(replace(replace(replace(replace(replace
 // are filled in here and the metric namespace is filled in afterwards.
 var claudeAutoMarker = '<!-- __CLAUDE_AUTO__ -->'
 var claudeAutoXml = empty(claudeAuto) ? '' : replace(replace(replace(replace(replace(loadTextContent('apim_policies/ClaudeAuto_Fragment.xml'), '__CLAUDE_AUTO_URL__', '${anthropicServiceUrlPrimary}/v1/messages'), '__CLAUDE_AUTO_CLASSIFIER__', claudeAuto.classifierModel), '__CLAUDE_AUTO_SIMPLE__', claudeAuto.simpleModel), '__CLAUDE_AUTO_MEDIUM__', claudeAuto.mediumModel), '__CLAUDE_AUTO_COMPLEX__', claudeAuto.complexModel)
-var anthropicApiXml = replace(replace(replace(replace(replace(replace(loadTextContent('apim_policies/Anthropic_Policy-Managed_Identity_with_Retry_MultiRegion.xml'), claudeAutoMarker, claudeAutoXml), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml)
+var anthropicApiXml = replace(replace(replace(replace(replace(replace(replace(replace(loadTextContent('apim_policies/Anthropic_Policy-Managed_Identity_with_Retry_MultiRegion.xml'), claudeAutoMarker, claudeAutoXml), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__TOKEN_QUOTA_PER_DAY__', '${tokenQuotaPerDayMillions}000000'), '__TOKEN_QUOTA_PER_MONTH__', '${tokenQuotaPerMonthMillions}000000')
 
 // OpenAI v1 Messages API policy (multi-region retry variant).
-var openaiV1MessagesApiXml = replace(replace(replace(replace(replace(replace(replace(loadTextContent('apim_policies/OpenAIv1Messages_Policy-Managed_Identity_with_Retry_MultiRegion.xml'), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList)
+var openaiV1MessagesApiXml = replace(replace(replace(replace(replace(replace(replace(replace(replace(loadTextContent('apim_policies/OpenAIv1Messages_Policy-Managed_Identity_with_Retry_MultiRegion.xml'), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList), '__TOKEN_QUOTA_PER_DAY__', '${tokenQuotaPerDayMillions}000000'), '__TOKEN_QUOTA_PER_MONTH__', '${tokenQuotaPerMonthMillions}000000')
 
 // Black Forest Labs API policy (multi-region retry variant).
 var bflApiXml = replace(replace(replace(replace(replace(replace(loadTextContent('apim_policies/BlackForestLabs_Policy-Managed_Identity_with_Retry_MultiRegion.xml'), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute))
@@ -539,6 +544,18 @@ module llmLatencyAlerts 'modules/llm-latency-alerts.bicep' = {
   }
 }
 
+// Early warning for a caller that uses many tokens in 24 hours, next to the hard quota in the API policies.
+module tokenUsageAlert 'modules/token-usage-alert.bicep' = {
+  name: 'token-usage-alert'
+  params: {
+    location: location
+    workspaceResourceId: logAnalyticsWorkspace.outputs.id
+    actionGroupId: applicationInsights.outputs.actionGroupId
+    uniqueSuffix: unique
+    tags: tags
+  }
+}
+
 module network 'modules/network.bicep' = {
   name: 'network'
   params: {
@@ -665,7 +682,6 @@ module requestLog 'modules/request-log.bicep' = if (requestBodyLogging) {
     functionSubnetPrefix: requestLogSubnetIPPrefix
     dataStorageAccountName: requestLogStorageName
     containerName: requestLogContainerName
-    readerGroupObjectId: requestLogReaderGroupObjectId
     readerIps: requestLogReaderIps
     apimPrincipalId: apiManagement.outputs.apiManagementIdentityPrincipalId
     auditWorkspaceId: logAnalyticsWorkspace.outputs.id

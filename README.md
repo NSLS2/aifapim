@@ -446,7 +446,8 @@ modules/
   api.bicep                     # API definitions, backends, product, diagnostics
   app-insights.bicep            # Application Insights
   cognitive-services-role.bicep # Cognitive Services / AI User RBAC for APIM system identity
-  event-hub.bicep               # Event Hub namespace (private endpoint only; not wired to an APIM logger yet)
+  event-hub.bicep               # Event Hub namespace: private endpoint; public access only for an IP list; optional consumer group
+  security-events.bicep         # v2: Event Hub logger and the service-level policy that writes one event per request
   keyvault-role.bicep           # Key Vault RBAC for the APIM system-assigned identity
   llm-latency-alerts.bicep      # Scheduled-query latency alerts on ApiManagementGatewayLogs
   log-analytics-workspace.bicep # Log Analytics workspace
@@ -627,6 +628,24 @@ Things to know:
   role as well, so widening access later is a role assignment, not a gateway
   deployment. Nothing here lists users.
 
+## Token quotas
+
+Each key (and each Entra caller without a key) has a token quota per UTC day
+(`tokenQuotaPerDayMillions`, default 250) and per calendar month
+(`tokenQuotaPerMonthMillions`, default 3000), counted in prompt plus completion
+tokens and shared by every LLM API. The values are in millions of tokens. When a
+quota is used up the gateway answers **403** with a message that names both
+limits and when they reset (00:00 UTC, which is 19:00 EST, and the 1st of the
+month); a 429 is the separate per-minute limit and is worth retrying. Cache
+reads and cache writes are not counted.
+
+The counters are per gateway. Image and audio requests carry no tokens and are
+not counted. An alert (`modules/token-usage-alert.bicep`) mails the gateway's
+action group when one key uses more than 350 million weighted tokens in 24
+hours, so a runaway job is seen before it reaches the quota. For the reasoning,
+the numbers behind the defaults and what is still to be tested, see
+`APIM_V2_MIGRATION.md` ("Token quotas").
+
 ## Token Usage Analytics
 
 Token usage for the LLM APIs published through this gateway is captured in
@@ -654,6 +673,12 @@ component connected to the APIM service:
 | Completion tokens | populated only when client sets `stream_options.include_usage=true` | **always 0** (streaming and non-streaming) | non-streaming: populated (`Anthropic Completion Tokens` from `<outbound>` policy). streaming: **unmeasurable** (SSE body cannot be parsed in `<outbound>`) |
 | `ModelName` / `Model` | populated on most streaming rows (~12/15 sample) | **always empty** (0/194) | populated under `Properties.Model` |
 | `DeploymentName` | populated | populated | (in `Properties.Model`) |
+
+**Changed 2026-09-18:** APIM fills the native `Completion Tokens` for
+Anthropic too, streaming included (checked on Classic prod and v2 prod, 2
+December 2026). The cost panels and the token usage alert use it and ignore
+`Anthropic Completion Tokens`, so the output is not counted twice. The table
+and the notes below describe the time before.
 
 ### Per-subscription Anthropic token usage (last 7 days)
 
@@ -793,7 +818,7 @@ critical for downstream tooling, options are:
 
 Because of item 5 above, the stack can optionally keep the raw body of every
 POST to the five inference APIs. Set `requestBodyLogging = true` (and
-`requestLogSubnetIPPrefix`, `requestLogReaderGroupObjectId`) in the parameter
+`requestLogSubnetIPPrefix`) in the parameter
 file. The gateway writes each body to a write-once (WORM) blob named by the
 request id (`CorrelationId` in `ApiManagementGatewayLogs`), and a Flex
 Consumption function loads a searchable copy into a separate Log Analytics
@@ -809,7 +834,16 @@ workspace (`LlmRequestBody_CL`).
 - The immutability policy is created unlocked and locking is a separate,
   irreversible step. Blobs move Hot to Cold after 7 days and to Archive after
   90, and are never deleted.
-- The workspace copy is readable by anyone with subscription-level `Reader`.
+- The workspace copy (`LlmRequestBody_CL`) is a Protected table: only the data
+  role Privileged Monitoring Data Reader reads it, and the template assigns no
+  reader (the blobs have no reader either). Grant it per person, with an end
+  time. A deployment does not remove role assignments the template no longer
+  declares: on a stack that was deployed with the old
+  `requestLogReaderGroupObjectId`, delete that group's Log Analytics Reader on
+  the prompts workspace and Storage Blob Data Reader on the `stllmreq*`
+  account by hand (`az role assignment delete --assignee <group object id>
+  --role <role> --scope <scope>`). The loader's own Storage Blob Data Reader
+  stays.
 - Audio uploads (paths containing `/audio/`) are not stored: the blob holds
   one line with the declared size, and the metadata still names the caller,
   API and model.

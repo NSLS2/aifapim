@@ -613,6 +613,18 @@ Fetch the keys with
     `formFields` reader as the MAI policy, so a prompt that imitates a
     `model` part is not taken for it (verified on dev, 2026-11-14: such an
     edit was recorded as `gpt-image-2.5-flare`).
+  - **Token quotas per caller** (`tokenQuotaPerDayMillions` 250,
+    `tokenQuotaPerMonthMillions` 3000, in millions so a bicep `int` stays
+    inside 32 bits): the AOAI, v1 and Anthropic policies each hold the same two
+    token-limit elements, with the counter key `day:` or `month:` followed by
+    `usageId`, so one budget per caller covers all the LLM APIs. They sit
+    after `usageId` and before the request body log (a refused request is not
+    stored) and are skipped for images and audio. A used-up quota is a 403
+    (a 429 is the per-minute limit); `Global_Policy.xml` (v2 only) turns it
+    into a readable JSON body after the security event is logged. The numbers
+    are chosen from 30 days of usage and what is still untested on dev is in
+    `APIM_V2_MIGRATION.md` ("Token quotas"). `modules/token-usage-alert.bicep`
+    is the early warning (350 million weighted tokens in 24 hours).
   - **Image requests are limited per caller** (`imageRequestsPerMinute`,
     default 10 per minute), because the token limit does not cover them. The
     AOAI (paths with `/images/`), v1 (same), Black Forest Labs and MAI policies
@@ -690,12 +702,16 @@ Fetch the keys with
   has more than one unit (Premium), and AMQP (TCP 5671-5672, 330) to the Event
   Hub private endpoint.
 - **Event Hub**: `modules/event-hub.bicep` creates a namespace with local auth
-  and public network access disabled, reached only through a private endpoint
+  and public network access disabled (unless `allowedIps` is set, v2 only),
+  reached only through a private endpoint
   (group `namespace`) in the `openai` subnet of `regions[0]` and registered in
   `privatelink.servicebus.windows.net`, linked to that VNet. Private endpoints
   need the Standard or Premium SKU. The namespace and the APIM Data Sender role
-  are provisioned, but no APIM logger sends to it yet (only the Application
-  Insights logger exists); it is not used by `aifapim-config`.
+  are provisioned, but on Classic no APIM logger sends to it (only the
+  Application Insights logger exists). On v2, `modules/security-events.bicep`
+  adds an `azureEventHub` logger on the gateway identity and a service-level
+  policy that writes one JSON event per request (no prompt text) after every
+  response and in on-error.
 - **Request body log** (`requestBodyLogging`, off by default): the built-in
   LLM log (`ApiManagementGatewayLlmLog`) drops the prompt of Anthropic requests
   whose `system` field is a list of blocks (measured 2026-10: a plain-string
@@ -708,9 +724,10 @@ Fetch the keys with
   forget, name = request id = `CorrelationId`). `modules/request-log.bicep`
   builds the rest: the data storage account (private endpoint, shared-key
   access off, container-level time-based immutability, Hot to Cold at 7 days
-  to Archive at 90, no delete), Event Grid `BlobCreated` to a queue on a host
-  storage account, a Flex Consumption function app in a delegated subnet of
-  `regions[0]`'s VNet (private subnet with no internet route, private
+  to Archive at 90, no delete; a zone redundant account (ZRS) has no Archive
+  tier, so there the blobs stay in Cold), Event Grid `BlobCreated` to a queue on
+  a host storage account, a Flex Consumption function app in a delegated subnet
+  of `regions[0]`'s VNet (private subnet with no internet route, private
   endpoints for the host storage), an Azure Monitor private link scope with a
   private endpoint (`request-log-ampls.bicep`), and a separate
   `law-prompts-<unique>` workspace with the custom table `LlmRequestBody_CL`
@@ -782,16 +799,22 @@ Fetch the keys with
 ```text
 aifapim.bicep                           # Orchestrator — start reading here
 aifapim.example.bicepparam              # Parameter template — copy to aifapim-<env>.bicepparam and customize
+aifapimv2-network.bicep                 # v2 gateway stacks: virtual network (plan: APIM_V2_MIGRATION.md)
+aifapimv2.bicep                         # v2 gateway stacks: Standard v2 gateway in front of the existing Foundry accounts
 model-catalog.example.json              # Example GET /catalog body loaded by the example parameter file
 llm-token-usage-workbook.example.bicep  # Reference snapshot only — NOT deployed (canonical in aifapim-config)
 modules/
   aif.bicep                     # AI Foundry account + private endpoint
   aif-deployments.bicep         # Model deployments (sub-module; avoids race on account provisioning)
   api-management-private.bicep  # APIM instance, custom domains, CA certs
+  api-management-v2.bicep       # APIM Standard v2 instance (aifapimv2.bicep): outbound integration subnet, custom domain
+  foundry-private-endpoint.bicep # Private endpoint and DNS zone group for an existing Foundry account in another resource group
+  front-door.bicep              # Front Door Premium over Private Link in front of the v2 gateway: endpoint, WAF allow-list, custom domain and certificate (aifapimv2.bicep)
   api.bicep                     # All five inference APIs, the catalog API, backends, product, diagnostics
   app-insights.bicep            # Application Insights
   cognitive-services-role.bicep # Cognitive Services / AI User RBAC for APIM system identity
-  event-hub.bicep               # Event Hub namespace (private endpoint only; not wired to an APIM logger yet)
+  event-hub.bicep               # Event Hub namespace: private endpoint; public access only for an IP list; optional consumer group
+  security-events.bicep         # v2: Event Hub logger and the service-level policy that writes one event per request
   keyvault-role.bicep           # Key Vault RBAC for the APIM system-assigned identity
   llm-latency-alerts.bicep      # Scheduled-query latency alerts on ApiManagementGatewayLogs
   log-analytics-workspace.bicep # Log Analytics workspace
@@ -969,7 +992,9 @@ no-op cost-wise; the pinning is also harmless on those tiers.
 - **Gateway certificates** (re-issued 2026-11-26) come from the
   `ansible-aifapim-gateway-certs` playbook, not from this repo: four vault
   certificates (`aifapim`, `aifapim-dev`, `aifapimv2`, `aifapimv2-dev`, the
-  first label of the host), ECDSA P-256 on the SSL.com ECC chain. The Classic
+  first label of the host), RSA 4096 on the SSL.com RSA chain, with the
+  intermediate in the PFX (Front Door accepts only RSA, and needs the
+  intermediate). The Classic
   gateways read the secret without a version, so a new version needs no deploy,
   but APIM picks it up on its own schedule (no SLA on Developer); **Sync
   certificates** in the portal does it at once as a service update of up to 45
@@ -989,6 +1014,10 @@ no-op cost-wise; the pinning is also harmless on those tiers.
   `usage.output_tokens` from the response body and emits an
   `Anthropic Completion Tokens` custom metric (namespace = the configured
   `apimProductName`).
+- **Changed 2026-09-18:** APIM fills the native `Completion Tokens` for
+  Anthropic as well, streaming included; the dashboard and the token usage
+  alert use it and leave `Anthropic Completion Tokens` out, so output is not
+  counted twice. The two notes here describe the time before.
 - **Anthropic streaming completion tokens remain unmeasurable**. The
   `<outbound>` `<emit-metric>` block is gated on a `requestIsStream` flag
   captured in `<inbound>`; SSE-streamed responses cannot be parsed as a single

@@ -23,9 +23,6 @@ param dataStorageAccountName string
 @description('Name of the container for the request bodies.')
 param containerName string
 
-@description('Object ID of the Entra group that may read the request bodies. Leave empty to skip the assignments.')
-param readerGroupObjectId string = ''
-
 @description('Public IPv4 addresses or CIDR ranges allowed to read the blobs. Empty means private endpoint access only.')
 param readerIps array = []
 
@@ -42,6 +39,13 @@ param applicationInsightsConnectionString string
 
 @description('Maximum number of function instances.')
 param maximumInstanceCount int = 4
+
+@description('SKU of the data and host storage accounts. Standard_ZRS in a zone redundant stack.')
+@allowed([
+  'Standard_LRS'
+  'Standard_ZRS'
+])
+param storageSkuName string = 'Standard_LRS'
 
 param immutabilityPeriodDays int = 146000
 param manageImmutabilityPolicy bool = true
@@ -85,7 +89,6 @@ module workspace 'request-log-workspace.bicep' = {
     uniqueSuffix: uniqueSuffix
     location: location
     tags: tags
-    readerGroupObjectId: readerGroupObjectId
   }
 }
 
@@ -99,6 +102,7 @@ module storage 'request-log-storage.bicep' = {
     subnetId: privateEndpointSubnetId
     blobPrivateDnsZoneId: blobZone.outputs.zoneId
     readerIps: readerIps
+    storageSkuName: storageSkuName
     immutabilityPeriodDays: immutabilityPeriodDays
     manageImmutabilityPolicy: manageImmutabilityPolicy
     coldAfterDays: coldAfterDays
@@ -120,6 +124,7 @@ module loader 'request-log-function.bicep' = {
     queuePrivateDnsZoneId: queueZone.outputs.zoneId
     tablePrivateDnsZoneId: tableZone.outputs.zoneId
     hostStorageAccountName: 'stllmfn${uniqueSuffix}'
+    hostStorageSkuName: storageSkuName
     dataStorageAccountName: storage.outputs.name
     dataContainerName: storage.outputs.containerName
     dceLogsIngestionEndpoint: workspace.outputs.dceLogsIngestionEndpoint
@@ -193,17 +198,6 @@ resource apimBlobWriter 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     description: 'API Management writes request bodies (write only)'
     condition: writeOnlyCondition
     conditionVersion: '2.0'
-  }
-}
-
-resource readerBlobAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(readerGroupObjectId)) {
-  scope: dataStorage
-  name: guid(dataStorage.id, readerGroupObjectId, azureRoles.StorageBlobDataReader)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', azureRoles.StorageBlobDataReader)
-    principalId: readerGroupObjectId
-    principalType: 'Group'
-    description: 'Read the stored LLM request bodies'
   }
 }
 

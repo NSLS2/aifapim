@@ -18,12 +18,8 @@ param interactiveRetentionDays int = 90
 @maxValue(4383)
 param totalRetentionDays int = 4383
 
-@description('Object ID of the Entra group that may query the workspace (Log Analytics Reader). Leave empty to skip the assignment.')
-param readerGroupObjectId string = ''
-
 var tableName = 'LlmRequestBody_CL'
 var streamName = 'Custom-${tableName}'
-var logAnalyticsReaderRoleId = '73c42c96-874c-492b-b04d-ab87d138a893'
 
 // One row per chunk of one request body. A chunk is at most 60,000 bytes of
 // UTF-8 because the ingestion API truncates field values at 64 KB.
@@ -62,11 +58,16 @@ resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   }
 }
 
-resource table 'Microsoft.OperationalInsights/workspaces/tables@2022-10-01' = {
+// Protected keeps the prompts and answers from every role that only reads logs
+// (Reader, Monitoring Reader, Log Analytics Reader, Contributor, Owner). Only the
+// data role Privileged Monitoring Data Reader reads it. The property needs API
+// version 2026-03-01: 2022-10-01 and 2025-02-01 silently drop it.
+resource table 'Microsoft.OperationalInsights/workspaces/tables@2026-03-01' = {
   parent: workspace
   name: tableName
   properties: {
     plan: 'Analytics'
+    protectionLevel: 'Protected'
     retentionInDays: interactiveRetentionDays
     totalRetentionInDays: totalRetentionDays
     schema: {
@@ -122,17 +123,6 @@ resource dcr 'Microsoft.Insights/dataCollectionRules@2022-06-01' = {
   dependsOn: [
     table
   ]
-}
-
-resource readerAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(readerGroupObjectId)) {
-  scope: workspace
-  name: guid(workspace.id, readerGroupObjectId, logAnalyticsReaderRoleId)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', logAnalyticsReaderRoleId)
-    principalId: readerGroupObjectId
-    principalType: 'Group'
-    description: 'Query access to the stored LLM request bodies'
-  }
 }
 
 output workspaceId string = workspace.id
