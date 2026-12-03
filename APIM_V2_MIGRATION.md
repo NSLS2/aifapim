@@ -297,9 +297,9 @@ code, SQL or a shell command looks like an attack to the managed rules.
 
 **Accepted risks.** A valid key works from anywhere on prod from deploy day, with
 the key, the WAF and the product locks as the controls. A key revoked on Classic
-stays valid on v2 until the next `copy-keys-to-v2.py` run, so the weekly run
-needs `--prune`. The rules of Hermes' current WAF (sigsci) are not carried over.
-Answers have no write-once copy (see the follow-up page).
+stays valid on v2 until the next `copy-keys-to-v2.py` run, so the weekly
+run needs `--apply --prune`. The rules of Hermes' current WAF (sigsci) are not
+carried over. Answers have no write-once copy (see the follow-up page).
 
 ### OWASP Top 10 for LLM applications (2025)
 

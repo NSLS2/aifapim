@@ -3,8 +3,11 @@
 // (input 1, cache read 0.1, cache write 1.25, output 5, as in the cost panels of the dashboard), so
 // a key that reads a lot from the cache does not alert but one that writes a lot of output does.
 // Evaluated every hour over the last 24 hours, one alert per key, mailed to the action group of
-// the gateway. Prompt tokens that an OpenAI model took from the cache are counted twice, which
-// can only make the figure a little higher.
+// the gateway. The weights follow the cost panels: an OpenAI API's Prompt Tokens already include
+// the cached ones, so for those APIs the cached tokens are weighted -0.9 (1 - 0.9 = 0.1 in all).
+// Output is the native Completion Tokens metric, which APIM fills for Anthropic as well (Classic
+// since 2026-09-18, v2 from the start); the policy's own Anthropic Completion Tokens would count the
+// same output twice.
 
 @description('Azure region of the scheduled query rule. Must match the Log Analytics workspace region.')
 param location string
@@ -49,9 +52,9 @@ resource rule 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = {
           query: '''
 AppMetrics
 | where Name in ("Prompt Tokens", "Prompt Cached Tokens", "Cache Creation Tokens", "Completion Tokens")
-| extend Key = tostring(Properties["Subscription ID"])
+| extend Key = tostring(Properties["Subscription ID"]), Api = tostring(Properties["API ID"])
 | where isnotempty(Key)
-| extend Weight = case(Name == "Prompt Tokens", 1.0, Name == "Prompt Cached Tokens", 0.1, Name == "Cache Creation Tokens", 1.25, 5.0)
+| extend Weight = case(Name == "Prompt Tokens", 1.0, Name == "Prompt Cached Tokens", iff(Api == "anthropic-service-api", 0.1, -0.9), Name == "Cache Creation Tokens", 1.25, 5.0)
 | summarize WeightedTokensMillions = sum(Sum * Weight) / 1e6 by Key
 '''
           timeAggregation: 'Maximum'

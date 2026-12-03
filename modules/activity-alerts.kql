@@ -32,8 +32,8 @@ let t3all = grant
     | where InDeployment and Group in (v2Groups)
     | extend Hash = hash_md5(strcat(Op, "|", Entity, "|", Body));
 let t3 = t3all
+    | summarize arg_min(Ing, *) by Hash
     | where Ing > fresh
-    | join kind=leftanti (t3all | where Ing <= fresh | distinct Hash) on Hash
     | extend Trigger = "template-change";
 let t4 = events
     | where Ing > fresh and Op in ("MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/WRITE", "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE")

@@ -1014,6 +1014,10 @@ no-op cost-wise; the pinning is also harmless on those tiers.
   `usage.output_tokens` from the response body and emits an
   `Anthropic Completion Tokens` custom metric (namespace = the configured
   `apimProductName`).
+- **Changed 2026-09-18:** APIM fills the native `Completion Tokens` for
+  Anthropic as well, streaming included; the dashboard and the token usage
+  alert use it and leave `Anthropic Completion Tokens` out, so output is not
+  counted twice. The two notes here describe the time before.
 - **Anthropic streaming completion tokens remain unmeasurable**. The
   `<outbound>` `<emit-metric>` block is gated on a `requestIsStream` flag
   captured in `<inbound>`; SSE-streamed responses cannot be parsed as a single

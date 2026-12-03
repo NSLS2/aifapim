@@ -674,6 +674,12 @@ component connected to the APIM service:
 | `ModelName` / `Model` | populated on most streaming rows (~12/15 sample) | **always empty** (0/194) | populated under `Properties.Model` |
 | `DeploymentName` | populated | populated | (in `Properties.Model`) |
 
+**Changed 2026-09-18:** APIM fills the native `Completion Tokens` for
+Anthropic too, streaming included (checked on Classic prod and v2 prod, 2
+December 2026). The cost panels and the token usage alert use it and ignore
+`Anthropic Completion Tokens`, so the output is not counted twice. The table
+and the notes below describe the time before.
+
 ### Per-subscription Anthropic token usage (last 7 days)
 
 Read from `AppMetrics`, not from `ApiManagementGatewayLlmLog`. Prompt tokens

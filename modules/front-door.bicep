@@ -71,7 +71,14 @@ resource profile 'Microsoft.Cdn/profiles@2024-02-01' = {
   tags: tags
   sku: { name: 'Premium_AzureFrontDoor' }
   identity: { type: 'SystemAssigned' }
-  properties: { originResponseTimeoutSeconds: 240 }
+  properties: {
+    originResponseTimeoutSeconds: 240
+    // A caller may send its key as ?subscription-key=...; the access log would store it in clear text.
+    logScrubbing: {
+      state: 'Enabled'
+      scrubbingRules: [ { matchVariable: 'QueryStringArgNames', selectorMatchOperator: 'EqualsAny', state: 'Enabled' } ]
+    }
+  }
 }
 
 // Front Door reads the certificate from Key Vault with this identity (Key Vault Secrets User, granted
@@ -208,6 +215,10 @@ resource waf 'Microsoft.Network/frontDoorWebApplicationFirewallPolicies@2024-02-
       enabledState: 'Enabled'
       mode: 'Prevention'
       requestBodyCheck: inspectRequestBody ? 'Enabled' : 'Disabled'
+      logScrubbing: {
+        state: 'Enabled'
+        scrubbingRules: [ { matchVariable: 'QueryStringArgNames', selectorMatchOperator: 'EqualsAny', state: 'Enabled' } ]
+      }
     }
     managedRules: {
       managedRuleSets: [
