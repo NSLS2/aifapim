@@ -78,14 +78,23 @@ foreach ($name in $inference) {
     }
 }
 # The three LLM policies hold one daily and one monthly token quota per caller, with the same
-# counter keys so the budget is shared across the APIs, placed after usageId and before the
-# request log, so a refused request is not stored.
+# counter keys so the budget is shared across the APIs and the limit of the caller's tier read from
+# quotaDay and quotaMonth, placed after the tier fragment and before the request log, so a refused
+# request is not stored.
 foreach ($name in $inference | Where-Object { $_ -match '^(AOAI|OpenAIv1|Anthropic)' }) {
     $text = Get-Content -Raw (Join-Path $PolicyDir $name)
-    $day = $text.IndexOf('counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_DAY__" token-quota-period="Daily"')
-    $month = $text.IndexOf('counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_MONTH__" token-quota-period="Monthly"')
+    $day = $text.IndexOf('counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaDay&quot;])" token-quota-period="Daily"')
+    $month = $text.IndexOf('counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaMonth&quot;])" token-quota-period="Monthly"')
     $log = $text.IndexOf('<!-- __REQUEST_LOG__ -->')
-    Check (($day -gt $text.IndexOf('name="usageId"')) -and ($month -gt $day) -and ($month -lt $log)) ('{0}: daily and monthly token quota, keyed day:usageId and month:usageId, before the request log' -f $name)
+    $tier = $text.IndexOf('<!-- __QUOTA_TIER__ -->')
+    Check (($tier -gt $text.IndexOf('name="usageId"')) -and ($day -gt $tier) -and ($month -gt $day) -and ($month -lt $log)) ('{0}: daily and monthly token quota of the caller''s tier, keyed day:usageId and month:usageId, after the tier and before the request log' -f $name)
+}
+# Every inference policy runs the tier fragment once (a blocked key is refused on every route), after
+# usageId is set and before the request log.
+foreach ($name in $inference) {
+    $text = Get-Content -Raw (Join-Path $PolicyDir $name)
+    $tier = $text.IndexOf('<!-- __QUOTA_TIER__ -->')
+    Check (([regex]::Matches($text, '__QUOTA_TIER__').Count -eq 1) -and ($tier -gt $text.IndexOf('name="usageId"')) -and ($tier -lt $text.IndexOf('<!-- __REQUEST_LOG__ -->'))) ('{0}: the quota tier fragment is inserted once, after usageId and before the request log' -f $name)
 }
 $global = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
 Check ($global.Contains('Source.Contains(&quot;token-limit&quot;)') -and $global.Contains('StatusCode == 403') -and $global.IndexOf('__SECURITY_EVENT__') -lt $global.IndexOf('<return-response>')) 'Global_Policy.xml: a token quota 403 gets a readable body, after the security event is logged'
@@ -156,7 +165,7 @@ function MetaBody($xml, $name) {
     if ($v.StartsWith('@(') -and $v.EndsWith(')')) { return 'return ' + $v.Substring(2, $v.Length - 3) + ';' }
     throw "metadata $name is not an expression"
 }
-$metaNames = @('RequestId', 'CallerType', 'CallerId', 'CallerName', 'Client', 'AgentClient', 'Api', 'Product', 'Model')
+$metaNames = @('RequestId', 'CallerType', 'CallerId', 'CallerName', 'Client', 'AgentClient', 'Api', 'Product', 'Model', 'QuotaTier', 'QuotaDay', 'QuotaMonth')
 function Body($xml, $name) {
     $v = ($xml.SelectNodes('//set-variable') | Where-Object { $_.name -eq $name } | Select-Object -First 1).value.Trim()
     if ($v.StartsWith('@{') -and $v.EndsWith('}')) { return $v.Substring(2, $v.Length - 3) }
@@ -174,6 +183,15 @@ function SecondaryOnlyBody($xml, $list) {
 [xml]$trace = '<r>' + ((Get-Content -Raw (Join-Path $PolicyDir 'UsageTrace_Fragment.xml')) -replace '<!--[\s\S]*?-->', '') + '</r>'
 [xml]$reqlog = '<r>' + ((Get-Content -Raw (Join-Path $PolicyDir 'RequestBodyLog_Fragment.xml')) -replace '<!--[\s\S]*?-->', '') + '</r>'
 [xml]$secEvent = '<r>' + ((Get-Content -Raw (Join-Path $PolicyDir 'SecurityEvent_Fragment.xml')) -replace '<!--[\s\S]*?-->', '') + '</r>'
+$tierNamed = @{ 'aifapim-tier-blocked-manual' = 'b1b1,Blocked-UPPER'; 'aifapim-tier-restricted' = 'r1r1'; 'aifapim-tier-heavy' = 'h1h1,svc-beamline-xf99id9'; 'aifapim-tier-premium' = 'p1p1,r1r1' }
+$tierLimits = [ordered]@{ restricted = @(10, 100); heavy = @(250, 3000); premium = @(100, 1000); beamline = @(100, 1000); service = @(50, 500); default = @(250, 3000) }
+$tierText = (Get-Content -Raw (Join-Path $PolicyDir 'QuotaTiers_Fragment.xml')) -replace '<!--[\s\S]*?-->', ''
+foreach ($k in $tierNamed.Keys) { $tierText = $tierText.Replace('{{' + $k + '}}', $tierNamed[$k]) }
+$cases = { param($i) ($tierLimits.Keys | ForEach-Object { 'if (tier == &quot;' + $_ + '&quot;) { return ' + $tierLimits[$_][$i] + '000000L; }' }) -join "`n    " }
+$tierText = $tierText.Replace('__QUOTA_DAY_CASES__', (& $cases 0)).Replace('__QUOTA_MONTH_CASES__', (& $cases 1))
+$tierText = $tierText.Replace('__USAGE_TRACE__', '')
+[xml]$tiers = '<r>' + $tierText + '</r>'
+[xml]$globalXml = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
 function EventBody($xml) {
     $v = $xml.SelectSingleNode('//log-to-eventhub').InnerText.Trim()
     return $v.Substring(2, $v.Length - 3)
@@ -236,6 +254,10 @@ public static class Pol {
   public static object LogContentType(Ctx context) { $(HeaderBody $reqlog 'x-ms-blob-content-type') }
   public static object LogBody(Ctx context) { $(SetBodyCode $reqlog) }
   public static object SecurityEvent(Ctx context) { $(EventBody $secEvent) }
+  public static object QuotaTier(Ctx context) { $(Body $tiers 'quotaTier') }
+  public static object QuotaDay(Ctx context) { $(Body $tiers 'quotaDay') }
+  public static object QuotaMonth(Ctx context) { $(Body $tiers 'quotaMonth') }
+  public static object QuotaMessage(Ctx context) { $(SetBodyCode $globalXml) }
 $(($metaNames | ForEach-Object { '  public static object Meta' + $_ + '(Ctx context) { ' + (MetaBody $trace $_) + ' }' }) -join "`n")
 }
 "@
@@ -365,6 +387,10 @@ Check (($m['CallerType'] -eq 'user') -and ($m['CallerId'] -eq $oid.ToLowerInvari
 $c = New-Object Ctx
 $m = MetaValues $c
 Check (AllNonEmpty $m) 'trace metadata, nothing set: no value is empty (a dash is used)'
+Check (($m['QuotaTier'] -eq '-') -and ($m['QuotaDay'] -eq '-') -and ($m['QuotaMonth'] -eq '-')) 'trace metadata: before the tier fragment has run the quota values are dashes'
+$c.Variables.d['quotaTier'] = 'premium'; $c.Variables.d['quotaDay'] = [long]100000000; $c.Variables.d['quotaMonth'] = [long]1000000000
+$m = MetaValues $c
+Check (($m['QuotaTier'] -eq 'premium') -and ($m['QuotaDay'] -eq '100000000') -and ($m['QuotaMonth'] -eq '1000000000')) 'trace metadata: the caller''s tier and its daily and monthly limits in tokens'
 
 # The calling tool: X-Agent-Client when it is a known name, else the User-Agent, else other. All five
 # inference policies carry the same expression, and the trace and metrics read it.
@@ -420,6 +446,41 @@ Check (((Event $c).callerId -eq 'u-1') -and ((Event $c).callerName -eq 'U One'))
 $c = New-Object Ctx; $c.LastError = New-Object ErrInfo; $c.LastError.Source = 'ip-filter'; $c.Response.StatusCode = 403
 $e = Event $c
 Check (($e.status -eq 403) -and ($e.errorSource -eq 'ip-filter') -and ($e.requestId.Length -gt 0)) 'security event: a refusal records its status and reason'
+
+# Quota tiers: the tier comes from usageId, the first match wins, and a tier's limits are read from
+# quotaDay and quotaMonth. The named values are filled in with test lists; the cases are the ones
+# aifapim.bicep builds from tokenQuotaTiers.
+function Tier($id) { $c = New-Object Ctx; $c.Variables.d['usageId'] = $id; $c.Variables.d['quotaTier'] = [Pol]::QuotaTier($c); return $c }
+function TierOf($id) { return [string](Tier $id).Variables.d['quotaTier'] }
+Check ((TierOf '0a0a-person') -eq 'default') 'quota tier: an id on no list is default'
+Check ((TierOf '') -eq 'default') 'quota tier: no id is default, not a match on an empty list entry'
+Check ((TierOf 'b1b1') -eq 'blocked') 'quota tier: an id on the blocked list is blocked'
+Check ((TierOf 'BLOCKED-upper') -eq 'blocked') 'quota tier: the match ignores case on both sides'
+Check ((TierOf 'h1h1') -eq 'heavy') 'quota tier: an id on the heavy list is heavy'
+Check ((TierOf 'p1p1') -eq 'premium') 'quota tier: an id on the premium list is premium'
+Check ((TierOf 'r1r1') -eq 'restricted') 'quota tier: restricted wins over premium for an id on both'
+Check ((TierOf 'b1') -eq 'default') 'quota tier: part of a listed id does not match'
+Check ((TierOf 'svc-beamline-xf12id2') -eq 'beamline') 'quota tier: a key named svc-beamline- is beamline'
+Check ((TierOf 'svc-beamlinex') -eq 'service') 'quota tier: svc-beamlinex is not a beamline key'
+Check ((TierOf 'svc-n2c-agent-x') -eq 'service') 'quota tier: any other svc- key is service'
+Check ((TierOf 'svc-beamline-xf99id9') -eq 'heavy') 'quota tier: a listed beamline key takes the list''s tier'
+Check ((TierOf 'xsvc-beamline-xf12id2') -eq 'default') 'quota tier: svc-beamline- must start the id'
+foreach ($tier in $tierLimits.Keys) {
+    $id = switch ($tier) { 'restricted' { 'r1r1' } 'heavy' { 'h1h1' } 'premium' { 'p1p1' } 'beamline' { 'svc-beamline-xf12id2' } 'service' { 'svc-x' } default { '0a0a-person' } }
+    $c = Tier $id
+    Check (([Pol]::QuotaDay($c) -eq ([long]$tierLimits[$tier][0] * 1000000)) -and ([Pol]::QuotaMonth($c) -eq ([long]$tierLimits[$tier][1] * 1000000))) ('quota tier: {0} gets {1} M a day and {2} M a month' -f $tier, $tierLimits[$tier][0], $tierLimits[$tier][1])
+}
+$c = Tier 'b1b1'
+Check (([Pol]::QuotaDay($c) -eq 1) -and ([Pol]::QuotaMonth($c) -eq 1)) 'quota tier: a tier with no case would get one token, not no limit'
+$blocked = $tiers.SelectSingleNode('//when[contains(@condition, "blocked")]')
+Check (($null -ne $blocked) -and ($blocked.SelectSingleNode('return-response/set-status').code -eq '403') -and ($blocked.SelectSingleNode('return-response/set-body').InnerText.Contains('key_blocked'))) 'quota tier: a blocked key is answered 403 in the fragment, before any limit'
+Check ((Get-Content -Raw (Join-Path $PolicyDir 'QuotaTiers_Fragment.xml')) -match '(?s)<when condition="@\(\(string\)context\.Variables\[&quot;quotaTier&quot;\] == &quot;blocked&quot;\)">\s*__USAGE_TRACE__\s*<return-response>') 'quota tier: a blocked request writes the usage record (the trace placeholder) before it is refused'
+Check ($tiers.OuterXml.IndexOf('name="quotaTier"') -lt $tiers.OuterXml.IndexOf('<return-response>') -and $tiers.OuterXml.IndexOf('<return-response>') -lt $tiers.OuterXml.IndexOf('name="quotaDay"')) 'quota tier: the fragment sets the tier, refuses a blocked key, then sets the limits'
+$c = Tier 'h1h1'; $c.Variables.d['quotaDay'] = [Pol]::QuotaDay($c); $c.Variables.d['quotaMonth'] = [Pol]::QuotaMonth($c)
+$msg = [Pol]::QuotaMessage($c) | ConvertFrom-Json
+Check (($msg.error.code -eq 'token_quota_exceeded') -and $msg.error.message.Contains('250 million tokens a day') -and $msg.error.message.Contains('3000 million a month') -and $msg.error.message.Contains('tier heavy')) 'quota message: names the caller''s tier and its own limits'
+$msg = [Pol]::QuotaMessage((New-Object Ctx)) | ConvertFrom-Json
+Check ($msg.error.message.Contains('tier default')) 'quota message: before the tier is known it still builds, as default'
 
 "failures: $bad"
 if ($bad -gt 0) { exit 1 }

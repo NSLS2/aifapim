@@ -338,7 +338,9 @@ Fetch the keys with
       `<!-- __REQUEST_LOG__ -->` marker, which `aifapim.bicep` replaces with the
       usage trace block, then the request body log block. `Properties` hold
       `RequestId` (= `CorrelationId`), `CallerType` (`key`, `user` or `app`),
-      `CallerId`, `CallerName`, `Client`, `Api`, `Product` and `Model`. The
+      `CallerId`, `CallerName`, `Client`, `Api`, `Product`, `Model` and the
+      caller's `QuotaTier`, `QuotaDay` and `QuotaMonth` (tokens, or a dash before
+      the tier fragment has run), which the users' dashboard reads. The
       gateway log has no caller for a keyless request, so this is the record. The
       custom metrics cap each dimension at 100 unique values and each namespace
       at 1,000 time series (extra values are dropped silently), so they are not
@@ -613,18 +615,51 @@ Fetch the keys with
     `formFields` reader as the MAI policy, so a prompt that imitates a
     `model` part is not taken for it (verified on dev, 2026-11-14: such an
     edit was recorded as `gpt-image-2.5-flare`).
-  - **Token quotas per caller** (`tokenQuotaPerDayMillions` 250,
-    `tokenQuotaPerMonthMillions` 3000, in millions so a bicep `int` stays
-    inside 32 bits): the AOAI, v1 and Anthropic policies each hold the same two
-    token-limit elements, with the counter key `day:` or `month:` followed by
-    `usageId`, so one budget per caller covers all the LLM APIs. They sit
-    after `usageId` and before the request body log (a refused request is not
-    stored) and are skipped for images and audio. A used-up quota is a 403
-    (a 429 is the per-minute limit); `Global_Policy.xml` (v2 only) turns it
-    into a readable JSON body after the security event is logged. The numbers
-    are chosen from 30 days of usage and what is still untested on dev is in
-    `APIM_V2_MIGRATION.md` ("Token quotas"). `modules/token-usage-alert.bicep`
-    is the early warning (350 million weighted tokens in 24 hours).
+  - **Token quotas per caller, by tier** (`tokenQuotaTiers`, in millions of
+    tokens so a bicep `int` stays inside 32 bits): the AOAI, v1 and Anthropic
+    policies each hold the same two token-limit elements, with the counter key
+    `day:` or `month:` followed by `usageId`, so one budget per caller covers
+    all the LLM APIs. `apim_policies/QuotaTiers_Fragment.xml`, inserted at the
+    `<!-- __QUOTA_TIER__ -->` marker of **all five** inference policies after
+    `usageId` and before the request body log, sets `quotaTier` from `usageId`
+    (the first match wins) and `quotaDay` and `quotaMonth`, which the two
+    elements read in `token-quota` (policy expressions are allowed there). The
+    tiers, in order: `blocked` (named value `aifapim-tier-blocked-manual`: 403
+    from the fragment on every route, images and audio included), `restricted`,
+    `heavy` and `premium` (named values `aifapim-tier-restricted`, `-heavy`,
+    `-premium`), `beamline` (an id starting `svc-beamline-`), `service` (any
+    other `svc-`) and `default`. A list is lower-case ids separated by commas,
+    or `-` when empty (APIM keeps no empty named value); a match needs the
+    commas on both sides, and the match ignores case. The lists are named
+    values read when the request runs, so a change needs no deployment, and
+    they are **not** made by Bicep (a deployment would reset them):
+    `quota-tier.py init` in `aifapim-config` creates them with `-`, and
+    its other commands edit them. A policy that names a missing named value
+    fails to deploy, which fails safe. The limits come from `tokenQuotaTiers`
+    (defaults: restricted 10 M/100 M, heavy 250 M/3,000 M, premium
+    100 M/1,000 M, beamline 100 M/1,000 M, service 50 M/500 M, default
+    250 M/3,000 M); Bicep builds one `if (tier == ...)` line per tier into the
+    fragment, with `return 1L` after them (a tier without a line would get one
+    token, never no limit). Quota elements sit after the fragment and before the
+    request body log (a refused request is not stored) and are skipped for
+    images and audio. A used-up quota is a 403 (a 429 is the per-minute limit);
+    `Global_Policy.xml` (v2 only) turns it into a readable JSON body that names
+    the tier and its limits, after the security event is logged. A blocked key
+    is answered by `return-response` in the fragment, which skips the outbound
+    section, so it sends no security event (the gateway log shows the 403), but
+    the fragment writes the usage trace first (`usageTrace`), because a keyless
+    caller has no identity in the gateway log. A
+    caller moving tier keeps the day's and the month's usage only if the counter
+    key is the same, which it is (`day:`/`month:` + `usageId`); to be confirmed
+    on dev. `modules/token-usage-alert.bicep` is the early warning (350 million
+    weighted tokens in 24 hours). The usage the numbers come from is in
+    `docs/quota-tiers-plan.md` in `aifapim-config`. Test the expressions with
+    `tests/policy/caller-policy-test.ps1`. **Not verified until the dev run:**
+    that `token-quota` accepts the `long` the expression returns, that
+    `llm-token-limit` accepts an expression with a limit above 2,147,483,647,
+    that a named value change applies without a deployment and how long it
+    takes, and the text a blocked key and a refused quota show in Claude Code,
+    opencode and Codex.
   - **Image requests are limited per caller** (`imageRequestsPerMinute`,
     default 10 per minute), because the token limit does not cover them. The
     AOAI (paths with `/images/`), v1 (same), Black Forest Labs and MAI policies
@@ -829,6 +864,7 @@ modules/
   vnet.bicep                    # Virtual network
 apim_policies/                  # APIM policy XML (loaded inline via loadTextContent)
                                 #   RequestBodyLog_Fragment.xml  (inserted into the five inference policies)
+                                #   QuotaTiers_Fragment.xml  (the caller's quota tier and limits; inserted into the five inference policies)
                                 #   BlackForestLabs_Policy-...MultiRegion.xml  (FLUX.2-pro provider route)
                                 #   MAI_Image_Policy-...Retry.xml  (MAI image routes; one backend)
                                 #   Catalog_Policy.xml  (return-response; no backend)

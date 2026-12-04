@@ -62,14 +62,16 @@
             }
             return &quot;&quot;;
         }" />
+        <!-- __QUOTA_TIER__ -->
         <!-- Token quotas per caller (key, or Entra object id), one budget across all LLM APIs: the same two
-             counters in every API policy. An exhausted quota answers 403, not 429; the service-level
-             policy turns that into a readable message. Counted per gateway. Kept before the request
-             log, so a refused request is not stored. Not for images or audio, which carry no tokens. -->
+             counters in every API policy, with the limits of the caller's tier (QuotaTiers_Fragment.xml). An
+             exhausted quota answers 403, not 429; the service-level policy turns that into a readable
+             message. Counted per gateway. Kept before the request log, so a refused request is not
+             stored. Not for images or audio, which carry no tokens. -->
         <choose>
             <when condition="@(!context.Request.Url.Path.Contains(&quot;/images/&quot;) &amp;&amp; !context.Request.Url.Path.Contains(&quot;/audio/&quot;))">
-                <azure-openai-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_DAY__" token-quota-period="Daily" estimate-prompt-tokens="true" />
-                <azure-openai-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="__TOKEN_QUOTA_PER_MONTH__" token-quota-period="Monthly" estimate-prompt-tokens="true" />
+                <azure-openai-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaDay&quot;])" token-quota-period="Daily" estimate-prompt-tokens="true" />
+                <azure-openai-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaMonth&quot;])" token-quota-period="Monthly" estimate-prompt-tokens="true" />
             </when>
         </choose>
         <!-- __REQUEST_LOG__ -->

@@ -8,7 +8,9 @@
              so joining on it gives the tokens and the model for the caller. The model is
              cleaned and cut here because it comes from the client. It runs after
              usageId and usageName are set and before the request is refused or sent on,
-             so refused requests are recorded too. -->
+             so refused requests are recorded too. QuotaTier, QuotaDay and QuotaMonth (tokens)
+             are the caller's tier and limits from the quota tier fragment, or a dash where
+             it has not run yet (a blocked request). The users' dashboard reads them. -->
         <set-variable name="usageModel" value="@{
             var m = System.Text.RegularExpressions.Regex.Replace((string)context.Variables.GetValueOrDefault(&quot;requestModel&quot;, (string)context.Variables.GetValueOrDefault(&quot;deploymentName&quot;, &quot;&quot;)), &quot;[^A-Za-z0-9._@\\-]&quot;, &quot;_&quot;);
             if (m.Length == 0) { return &quot;-&quot;; }
@@ -28,4 +30,7 @@
             <metadata name="Api" value="@{ var v = context.Api.Name; return v == null || v.Length == 0 ? &quot;-&quot; : v; }" />
             <metadata name="Product" value="@{ var v = context.Product == null ? null : context.Product.Id; return v == null || v.Length == 0 ? &quot;-&quot; : v; }" />
             <metadata name="Model" value="@{ var v = (string)context.Variables.GetValueOrDefault(&quot;usageModel&quot;, &quot;&quot;); return v == null || v.Length == 0 ? &quot;-&quot; : v; }" />
+            <metadata name="QuotaTier" value="@{ var v = (string)context.Variables.GetValueOrDefault(&quot;quotaTier&quot;, &quot;&quot;); return v == null || v.Length == 0 ? &quot;-&quot; : v; }" />
+            <metadata name="QuotaDay" value="@{ var v = context.Variables.GetValueOrDefault(&quot;quotaDay&quot;, 0L); return v &lt;= 0 ? &quot;-&quot; : v.ToString(); }" />
+            <metadata name="QuotaMonth" value="@{ var v = context.Variables.GetValueOrDefault(&quot;quotaMonth&quot;, 0L); return v &lt;= 0 ? &quot;-&quot; : v.ToString(); }" />
         </trace>
