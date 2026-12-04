@@ -27,7 +27,7 @@ __USAGE_TRACE__
             <set-header name="Content-Type" exists-action="override">
                 <value>application/json</value>
             </set-header>
-            <set-body>{"type":"error","error":{"type":"permission_error","code":"key_blocked","message":"This key is blocked. Ask the NSLS-II DSSI why and when it will be lifted."}}</set-body>
+            <set-body>{"type":"error","error":{"type":"permission_error","code":"key_blocked","message":"This key is blocked. Reach out to the gateway admin."}}</set-body>
         </return-response>
     </when>
 </choose>
