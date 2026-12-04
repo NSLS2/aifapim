@@ -1,0 +1,41 @@
+<!-- Quota tier of the caller, from usageId (the Entra object id of a person, key or token, or the name
+     of a service key). The first match wins: blocked, restricted, heavy and premium are lists (named
+     values, lower-case ids separated by commas, or a dash when empty); then a key named svc-beamline-
+     is beamline, any other svc- key is service, everyone else is default. A blocked caller gets 403 on
+     every route. The LLM policies read quotaDay and quotaMonth in their token-limit elements. The
+     lists are changed without a deployment and are not made by Bicep (a deployment would reset them):
+     quota-tier.py in aifapim-config makes them, and a policy that names a missing one fails to
+     deploy. The two case lists are filled in from the tokenQuotaTiers parameter. -->
+<set-variable name="quotaTier" value="@{
+    var id = ((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;)).ToLowerInvariant();
+    if (id.Length == 0) { return &quot;default&quot;; }
+    var key = &quot;,&quot; + id + &quot;,&quot;;
+    if ((&quot;,{{aifapim-tier-blocked-manual}},&quot;).ToLowerInvariant().Contains(key)) { return &quot;blocked&quot;; }
+    if ((&quot;,{{aifapim-tier-restricted}},&quot;).ToLowerInvariant().Contains(key)) { return &quot;restricted&quot;; }
+    if ((&quot;,{{aifapim-tier-heavy}},&quot;).ToLowerInvariant().Contains(key)) { return &quot;heavy&quot;; }
+    if ((&quot;,{{aifapim-tier-premium}},&quot;).ToLowerInvariant().Contains(key)) { return &quot;premium&quot;; }
+    if (id.StartsWith(&quot;svc-beamline-&quot;)) { return &quot;beamline&quot;; }
+    if (id.StartsWith(&quot;svc-&quot;)) { return &quot;service&quot;; }
+    return &quot;default&quot;;
+}" />
+<choose>
+    <when condition="@((string)context.Variables[&quot;quotaTier&quot;] == &quot;blocked&quot;)">
+        <return-response>
+            <set-status code="403" reason="Key blocked" />
+            <set-header name="Content-Type" exists-action="override">
+                <value>application/json</value>
+            </set-header>
+            <set-body>{"type":"error","error":{"type":"permission_error","code":"key_blocked","message":"This key is blocked. Ask the NSLS-II controls group why and when it will be lifted."}}</set-body>
+        </return-response>
+    </when>
+</choose>
+<set-variable name="quotaDay" value="@{
+    var tier = (string)context.Variables[&quot;quotaTier&quot;];
+    __QUOTA_DAY_CASES__
+    return 1L;
+}" />
+<set-variable name="quotaMonth" value="@{
+    var tier = (string)context.Variables[&quot;quotaTier&quot;];
+    __QUOTA_MONTH_CASES__
+    return 1L;
+}" />

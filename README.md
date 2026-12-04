@@ -631,20 +631,39 @@ Things to know:
 ## Token quotas
 
 Each key (and each Entra caller without a key) has a token quota per UTC day
-(`tokenQuotaPerDayMillions`, default 250) and per calendar month
-(`tokenQuotaPerMonthMillions`, default 3000), counted in prompt plus completion
-tokens and shared by every LLM API. The values are in millions of tokens. When a
-quota is used up the gateway answers **403** with a message that names both
-limits and when they reset (00:00 UTC, which is 19:00 EST, and the 1st of the
-month); a 429 is the separate per-minute limit and is worth retrying. Cache
-reads and cache writes are not counted.
+and per calendar month, counted in prompt plus completion tokens and shared by
+every LLM API. The limits depend on the caller's **tier** (`tokenQuotaTiers`,
+in millions of tokens). A caller is in the first tier that matches:
+
+| Tier | Who | Per day / per month (default) |
+| --- | --- | --- |
+| blocked | ids on the named value `aifapim-tier-blocked-manual` | refused on every route |
+| restricted | ids on `aifapim-tier-restricted` | 10 M / 100 M |
+| heavy | ids on `aifapim-tier-heavy` | 250 M / 3,000 M |
+| premium | ids on `aifapim-tier-premium` | 100 M / 1,000 M |
+| beamline | keys named `svc-beamline-*` not on a list | 100 M / 1,000 M |
+| service | other `svc-*` keys not on a list | 50 M / 500 M |
+| default | everyone else | 250 M / 3,000 M |
+
+The lists hold lower-case ids (a person's Entra object id, which names their key
+and is in their token, or a service key's name) separated by commas, and a dash
+when empty. They are named values read when a request runs, so changing one
+needs no deployment. Bicep does not create them (a deployment would reset
+them): `quota-tier.py` in `aifapim-config` does (`init` first, then `add`,
+`remove`, `block` and `unblock`).
+
+When a quota is used up the gateway answers **403** with a message that names
+the tier and its limits and when they reset (00:00 UTC, which is 19:00 EST, and
+the 1st of the month); a blocked key gets a 403 that says so. A 429 is the
+separate per-minute limit and is worth retrying. Cache reads and cache writes
+are not counted.
 
 The counters are per gateway. Image and audio requests carry no tokens and are
-not counted. An alert (`modules/token-usage-alert.bicep`) mails the gateway's
-action group when one key uses more than 350 million weighted tokens in 24
-hours, so a runaway job is seen before it reaches the quota. For the reasoning,
-the numbers behind the defaults and what is still to be tested, see
-`APIM_V2_MIGRATION.md` ("Token quotas").
+not counted, but a blocked key is refused on them too. An alert
+(`modules/token-usage-alert.bicep`) mails the gateway's action group when one
+key uses more than 350 million weighted tokens in 24 hours, so a runaway job is
+seen before it reaches the quota. The reasoning and the usage the tiers are
+based on are in `docs/quota-tiers-plan.md` in `aifapim-config`.
 
 ## Token Usage Analytics
 

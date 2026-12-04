@@ -54,6 +54,7 @@
                 return &quot;&quot;;
             }
         }" />
+        <!-- __QUOTA_TIER__ -->
         <!-- __REQUEST_LOG__ -->
         <!-- Fail over to the secondary region only when the model is deployed
              there. aifapim.bicep fills in the model list below at deploy time,

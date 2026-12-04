@@ -76,9 +76,20 @@ param audioRequestsPerMinute = 10
 // ---- Token quotas per caller (millions of tokens) ----
 // Prompt plus completion tokens per key (or Entra object id), shared by every LLM
 // API, counted per gateway. Over the quota the gateway answers 403. The day resets
-// at 00:00 UTC, the month on the 1st. Defaults 250 and 3000.
-param tokenQuotaPerDayMillions = 250
-param tokenQuotaPerMonthMillions = 3000
+// at 00:00 UTC, the month on the 1st. A caller is in the first tier that matches: the
+// named values aifapim-tier-blocked-manual (refused), aifapim-tier-restricted,
+// aifapim-tier-heavy and aifapim-tier-premium (lower-case ids separated by commas,
+// made once by quota-tier.py init in aifapim-config), then beamline (keys named
+// svc-beamline-), service (other svc- keys) and default (everyone else). These are
+// the defaults of the template.
+param tokenQuotaTiers = {
+  restricted: { dayMillions: 10, monthMillions: 100 }
+  heavy: { dayMillions: 250, monthMillions: 3000 }
+  premium: { dayMillions: 100, monthMillions: 1000 }
+  beamline: { dayMillions: 100, monthMillions: 1000 }
+  service: { dayMillions: 50, monthMillions: 500 }
+  default: { dayMillions: 250, monthMillions: 3000 }
+}
 
 // ---- APIM product ----
 // All three APIs (azure-openai-service-api, azure-openai-v1-messages-api,

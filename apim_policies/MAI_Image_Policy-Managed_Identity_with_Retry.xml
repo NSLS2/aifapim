@@ -166,6 +166,7 @@
                 return false;
             }
         }" />
+        <!-- __QUOTA_TIER__ -->
         <!-- __REQUEST_LOG__ -->
         <choose>
             <when condition="@(context.Variables.GetValueOrDefault&lt;bool&gt;(&quot;webGrounding&quot;, false))">

@@ -19,7 +19,12 @@
                     <set-header name="Content-Type" exists-action="override">
                         <value>application/json</value>
                     </set-header>
-                    <set-body>{"type":"error","error":{"type":"permission_error","code":"token_quota_exceeded","message":"Token quota reached for this key. The limits are __TOKEN_QUOTA_PER_DAY__ million tokens a day (resets at 00:00 UTC) and __TOKEN_QUOTA_PER_MONTH__ million a month (resets on the 1st, 00:00 UTC)."}}</set-body>
+                    <set-body>@{
+                        var tier = (string)context.Variables.GetValueOrDefault("quotaTier", "default");
+                        var day = context.Variables.GetValueOrDefault("quotaDay", 0L) / 1000000;
+                        var month = context.Variables.GetValueOrDefault("quotaMonth", 0L) / 1000000;
+                        return "{\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"code\":\"token_quota_exceeded\",\"message\":\"Token quota reached for this key (tier " + tier + "). The limits are " + day + " million tokens a day (resets at 00:00 UTC) and " + month + " million a month (resets on the 1st, 00:00 UTC).\"}}";
+                    }</set-body>
                 </return-response>
             </when>
         </choose>
