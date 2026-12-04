@@ -644,7 +644,9 @@ Fetch the keys with
     `Global_Policy.xml` (v2 only) turns it into a readable JSON body that names
     the tier and its limits, after the security event is logged. A blocked key
     is answered by `return-response` in the fragment, which skips the outbound
-    section, so it sends no security event (the gateway log shows the 403). A
+    section, so it sends no security event (the gateway log shows the 403), but
+    the fragment writes the usage trace first (`usageTrace`), because a keyless
+    caller has no identity in the gateway log. A
     caller moving tier keeps the day's and the month's usage only if the counter
     key is the same, which it is (`day:`/`month:` + `usageId`); to be confirmed
     on dev. `modules/token-usage-alert.bicep` is the early warning (350 million

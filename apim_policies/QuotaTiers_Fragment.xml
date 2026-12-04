@@ -2,7 +2,8 @@
      of a service key). The first match wins: blocked, restricted, heavy and premium are lists (named
      values, lower-case ids separated by commas, or a dash when empty); then a key named svc-beamline-
      is beamline, any other svc- key is service, everyone else is default. A blocked caller gets 403 on
-     every route. The LLM policies read quotaDay and quotaMonth in their token-limit elements. The
+     every route, after the usage record is written (when usageTrace is on), so a blocked keyless caller
+     is attributable. The LLM policies read quotaDay and quotaMonth in their token-limit elements. The
      lists are changed without a deployment and are not made by Bicep (a deployment would reset them):
      quota-tier.py in aifapim-config makes them, and a policy that names a missing one fails to
      deploy. The two case lists are filled in from the tokenQuotaTiers parameter. -->
@@ -20,6 +21,7 @@
 }" />
 <choose>
     <when condition="@((string)context.Variables[&quot;quotaTier&quot;] == &quot;blocked&quot;)">
+__USAGE_TRACE__
         <return-response>
             <set-status code="403" reason="Key blocked" />
             <set-header name="Content-Type" exists-action="override">

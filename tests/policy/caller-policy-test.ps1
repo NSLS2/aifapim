@@ -189,6 +189,7 @@ $tierText = (Get-Content -Raw (Join-Path $PolicyDir 'QuotaTiers_Fragment.xml')) 
 foreach ($k in $tierNamed.Keys) { $tierText = $tierText.Replace('{{' + $k + '}}', $tierNamed[$k]) }
 $cases = { param($i) ($tierLimits.Keys | ForEach-Object { 'if (tier == &quot;' + $_ + '&quot;) { return ' + $tierLimits[$_][$i] + '000000L; }' }) -join "`n    " }
 $tierText = $tierText.Replace('__QUOTA_DAY_CASES__', (& $cases 0)).Replace('__QUOTA_MONTH_CASES__', (& $cases 1))
+$tierText = $tierText.Replace('__USAGE_TRACE__', '')
 [xml]$tiers = '<r>' + $tierText + '</r>'
 [xml]$globalXml = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
 function EventBody($xml) {
@@ -469,6 +470,7 @@ $c = Tier 'b1b1'
 Check (([Pol]::QuotaDay($c) -eq 1) -and ([Pol]::QuotaMonth($c) -eq 1)) 'quota tier: a tier with no case would get one token, not no limit'
 $blocked = $tiers.SelectSingleNode('//when[contains(@condition, "blocked")]')
 Check (($null -ne $blocked) -and ($blocked.SelectSingleNode('return-response/set-status').code -eq '403') -and ($blocked.SelectSingleNode('return-response/set-body').InnerText.Contains('key_blocked'))) 'quota tier: a blocked key is answered 403 in the fragment, before any limit'
+Check ((Get-Content -Raw (Join-Path $PolicyDir 'QuotaTiers_Fragment.xml')) -match '(?s)<when condition="@\(\(string\)context\.Variables\[&quot;quotaTier&quot;\] == &quot;blocked&quot;\)">\s*__USAGE_TRACE__\s*<return-response>') 'quota tier: a blocked request writes the usage record (the trace placeholder) before it is refused'
 Check ($tiers.OuterXml.IndexOf('name="quotaTier"') -lt $tiers.OuterXml.IndexOf('<return-response>') -and $tiers.OuterXml.IndexOf('<return-response>') -lt $tiers.OuterXml.IndexOf('name="quotaDay"')) 'quota tier: the fragment sets the tier, refuses a blocked key, then sets the limits'
 $c = Tier 'h1h1'; $c.Variables.d['quotaDay'] = [Pol]::QuotaDay($c); $c.Variables.d['quotaMonth'] = [Pol]::QuotaMonth($c)
 $msg = [Pol]::QuotaMessage($c) | ConvertFrom-Json
