@@ -338,7 +338,9 @@ Fetch the keys with
       `<!-- __REQUEST_LOG__ -->` marker, which `aifapim.bicep` replaces with the
       usage trace block, then the request body log block. `Properties` hold
       `RequestId` (= `CorrelationId`), `CallerType` (`key`, `user` or `app`),
-      `CallerId`, `CallerName`, `Client`, `Api`, `Product` and `Model`. The
+      `CallerId`, `CallerName`, `Client`, `Api`, `Product`, `Model` and the
+      caller's `QuotaTier`, `QuotaDay` and `QuotaMonth` (tokens, or a dash before
+      the tier fragment has run), which the users' dashboard reads. The
       gateway log has no caller for a keyless request, so this is the record. The
       custom metrics cap each dimension at 100 unique values and each namespace
       at 1,000 time series (extra values are dropped silently), so they are not

@@ -165,7 +165,7 @@ function MetaBody($xml, $name) {
     if ($v.StartsWith('@(') -and $v.EndsWith(')')) { return 'return ' + $v.Substring(2, $v.Length - 3) + ';' }
     throw "metadata $name is not an expression"
 }
-$metaNames = @('RequestId', 'CallerType', 'CallerId', 'CallerName', 'Client', 'AgentClient', 'Api', 'Product', 'Model')
+$metaNames = @('RequestId', 'CallerType', 'CallerId', 'CallerName', 'Client', 'AgentClient', 'Api', 'Product', 'Model', 'QuotaTier', 'QuotaDay', 'QuotaMonth')
 function Body($xml, $name) {
     $v = ($xml.SelectNodes('//set-variable') | Where-Object { $_.name -eq $name } | Select-Object -First 1).value.Trim()
     if ($v.StartsWith('@{') -and $v.EndsWith('}')) { return $v.Substring(2, $v.Length - 3) }
@@ -387,6 +387,10 @@ Check (($m['CallerType'] -eq 'user') -and ($m['CallerId'] -eq $oid.ToLowerInvari
 $c = New-Object Ctx
 $m = MetaValues $c
 Check (AllNonEmpty $m) 'trace metadata, nothing set: no value is empty (a dash is used)'
+Check (($m['QuotaTier'] -eq '-') -and ($m['QuotaDay'] -eq '-') -and ($m['QuotaMonth'] -eq '-')) 'trace metadata: before the tier fragment has run the quota values are dashes'
+$c.Variables.d['quotaTier'] = 'premium'; $c.Variables.d['quotaDay'] = [long]100000000; $c.Variables.d['quotaMonth'] = [long]1000000000
+$m = MetaValues $c
+Check (($m['QuotaTier'] -eq 'premium') -and ($m['QuotaDay'] -eq '100000000') -and ($m['QuotaMonth'] -eq '1000000000')) 'trace metadata: the caller''s tier and its daily and monthly limits in tokens'
 
 # The calling tool: X-Agent-Client when it is a known name, else the User-Agent, else other. All five
 # inference policies carry the same expression, and the trace and metrics read it.
