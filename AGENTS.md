@@ -638,9 +638,10 @@ Fetch the keys with
     fails to deploy, which fails safe. The limits come from `tokenQuotaTiers`
     (defaults: restricted 10 M/100 M, heavy 250 M/3,000 M, premium
     100 M/1,000 M, beamline 100 M/1,000 M, service 50 M/500 M, default
-    250 M/3,000 M); Bicep builds one `if (tier == ...)` line per tier into the
-    fragment, with `return 1L` after them (a tier without a line would get one
-    token, never no limit). Quota elements sit after the fragment and before the
+    50 M/500 M, lowered from 250 M/3,000 M); Bicep builds one
+    `if (tier == ...)` line per tier into the fragment, with `return 1L`
+    after them (a tier without a line would get one token, never no limit).
+    Quota elements sit after the fragment and before the
     request body log (a refused request is not stored) and are skipped for
     images and audio. A used-up quota is a 403 (a 429 is the per-minute limit);
     `Global_Policy.xml` (v2 only) turns it into a readable JSON body that names
