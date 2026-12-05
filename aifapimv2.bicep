@@ -93,7 +93,7 @@ param tokenQuotaTiers {
   premium: { dayMillions: 100, monthMillions: 1000 }
   beamline: { dayMillions: 100, monthMillions: 1000 }
   service: { dayMillions: 50, monthMillions: 500 }
-  default: { dayMillions: 250, monthMillions: 3000 }
+  default: { dayMillions: 50, monthMillions: 500 }
 }
 
 @description('Host suffix of the model accounts for the Black Forest Labs provider route (FLUX.2-pro). Both are private-endpoint names with a private DNS zone. Microsoft documents api.cognitive.microsoft.com, but that name does not exist for these accounts.')

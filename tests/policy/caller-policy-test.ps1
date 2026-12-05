@@ -184,7 +184,7 @@ function SecondaryOnlyBody($xml, $list) {
 [xml]$reqlog = '<r>' + ((Get-Content -Raw (Join-Path $PolicyDir 'RequestBodyLog_Fragment.xml')) -replace '<!--[\s\S]*?-->', '') + '</r>'
 [xml]$secEvent = '<r>' + ((Get-Content -Raw (Join-Path $PolicyDir 'SecurityEvent_Fragment.xml')) -replace '<!--[\s\S]*?-->', '') + '</r>'
 $tierNamed = @{ 'aifapim-tier-blocked-manual' = 'b1b1,Blocked-UPPER'; 'aifapim-tier-restricted' = 'r1r1'; 'aifapim-tier-heavy' = 'h1h1,svc-beamline-xf99id9'; 'aifapim-tier-premium' = 'p1p1,r1r1' }
-$tierLimits = [ordered]@{ restricted = @(10, 100); heavy = @(250, 3000); premium = @(100, 1000); beamline = @(100, 1000); service = @(50, 500); default = @(250, 3000) }
+$tierLimits = [ordered]@{ restricted = @(10, 100); heavy = @(250, 3000); premium = @(100, 1000); beamline = @(100, 1000); service = @(50, 500); default = @(50, 500) }
 $tierText = (Get-Content -Raw (Join-Path $PolicyDir 'QuotaTiers_Fragment.xml')) -replace '<!--[\s\S]*?-->', ''
 foreach ($k in $tierNamed.Keys) { $tierText = $tierText.Replace('{{' + $k + '}}', $tierNamed[$k]) }
 $cases = { param($i) ($tierLimits.Keys | ForEach-Object { 'if (tier == &quot;' + $_ + '&quot;) { return ' + $tierLimits[$_][$i] + '000000L; }' }) -join "`n    " }

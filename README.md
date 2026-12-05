@@ -643,7 +643,7 @@ in millions of tokens). A caller is in the first tier that matches:
 | premium | ids on `aifapim-tier-premium` | 100 M / 1,000 M |
 | beamline | keys named `svc-beamline-*` not on a list | 100 M / 1,000 M |
 | service | other `svc-*` keys not on a list | 50 M / 500 M |
-| default | everyone else | 250 M / 3,000 M |
+| default | everyone else | 50 M / 500 M |
 
 The lists hold lower-case ids (a person's Entra object id, which names their key
 and is in their token, or a service key's name) separated by commas, and a dash
