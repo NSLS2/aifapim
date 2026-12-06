@@ -173,6 +173,7 @@ function Body($xml, $name) {
     throw "$name is not an expression"
 }
 [xml]$anthropic = Get-Content -Raw (Join-Path $PolicyDir $inference[2])
+$assistantApp = 'f55a0e38-0000-4000-8000-000000000000'
 [xml]$aoai = Get-Content -Raw (Join-Path $PolicyDir $inference[0])
 [xml]$v1 = Get-Content -Raw (Join-Path $PolicyDir $inference[1])
 function SecondaryOnlyBody($xml, $list) {
@@ -246,7 +247,8 @@ public static class Pol {
   public static object CallerName(Ctx context) { $(Body $open 'callerName') }
   public static object UsageId(Ctx context) { $(Body $anthropic 'usageId') }
   public static object UsageName(Ctx context) { $(Body $anthropic 'usageName') }
-  public static object AgentClient(Ctx context) { $(Body $anthropic 'agentClient') }
+  public static object AgentClient(Ctx context) { $((Body $anthropic 'agentClient').Replace('__ASSISTANT_CLIENT_ID__', $assistantApp)) }
+  public static object AgentClientNoAssistant(Ctx context) { $((Body $anthropic 'agentClient').Replace('__ASSISTANT_CLIENT_ID__', '')) }
   public static object SecondaryOnlyAoai(Ctx context) { $(SecondaryOnlyBody $aoai '|MAI-Image-2.6|gpt-6.2-sol|') }
   public static object SecondaryOnlyV1(Ctx context) { $(SecondaryOnlyBody $v1 '|MAI-Image-2.6|gpt-6.2-sol|') }
   public static object UsageModel(Ctx context) { $(Body $trace 'usageModel') }
@@ -392,14 +394,17 @@ $c.Variables.d['quotaTier'] = 'premium'; $c.Variables.d['quotaDay'] = [long]1000
 $m = MetaValues $c
 Check (($m['QuotaTier'] -eq 'premium') -and ($m['QuotaDay'] -eq '100000000') -and ($m['QuotaMonth'] -eq '1000000000')) 'trace metadata: the caller''s tier and its daily and monthly limits in tokens'
 
-# The calling tool: X-Agent-Client when it is a known name, else the User-Agent, else other. All five
-# inference policies carry the same expression, and the trace and metrics read it.
+# The calling tool: the web assistant by the client app of its token, else X-Agent-Client when it is
+# a known name, else the User-Agent, else other. All five inference policies carry the same
+# expression, and the trace and metrics read it.
 $agentExpr = foreach ($name in $inference) { [xml]$x = Get-Content -Raw (Join-Path $PolicyDir $name); Body $x 'agentClient' }
 Check (@($agentExpr | Select-Object -Unique).Count -eq 1) 'agentClient is the same expression in all five inference policies'
-function Agent($xAgent, $ua) {
+function Agent($xAgent, $ua, $client = $null, [switch]$NoAssistant) {
     $c = New-Object Ctx
     if ($null -ne $xAgent) { $c.Request.Headers.d['X-Agent-Client'] = $xAgent }
     if ($null -ne $ua) { $c.Request.Headers.d['User-Agent'] = $ua }
+    if ($null -ne $client) { $c.Variables.d['callerClient'] = $client }
+    if ($NoAssistant) { return [Pol]::AgentClientNoAssistant($c) }
     return [Pol]::AgentClient($c)
 }
 Check ((Agent 'opencode2' 'claude-cli/2.0 (external, cli)') -eq 'opencode2') 'agent client: X-Agent-Client wins over the User-Agent'
@@ -412,6 +417,12 @@ Check ((Agent $null 'opencode/2.4.1') -eq 'opencode2') 'agent client: opencode 2
 Check ((Agent $null 'opencode/latest/2.4.1/cli') -eq 'opencode2') 'agent client: opencode 2 user agent, latest/<version>/cli form'
 Check ((Agent $null 'python-httpx/0.27') -eq 'other') 'agent client: anything else is other'
 Check ((Agent $null $null) -eq 'other') 'agent client: no headers is other'
+Check ((Agent $null 'python-httpx/0.27' $assistantApp) -eq 'assistant') 'agent client: a token from the assistant app is assistant'
+Check ((Agent 'opencode2' 'opencode/2.4.1' $assistantApp) -eq 'assistant') 'agent client: the assistant app wins over the headers'
+Check ((Agent $null 'opencode/2.4.1' '11111111-1111-1111-1111-111111111111') -eq 'opencode2') 'agent client: a token from another app falls back to the headers'
+Check ((Agent $null 'opencode/2.4.1' '') -eq 'opencode2') 'agent client: a keyed request (no client app) falls back to the headers'
+Check ((Agent $null 'opencode/2.4.1' '' -NoAssistant) -eq 'opencode2') 'agent client: with no assistant app set, a request with no client app is not assistant'
+Check ((Agent $null 'python-httpx/0.27' $assistantApp -NoAssistant) -eq 'other') 'agent client: with no assistant app set, nothing is assistant'
 
 # The request body log keeps a text body as it is, and replaces an audio upload by one line.
 $c = New-Object Ctx; $c.Request.Url.Path = '/openai/v1/responses'; $c.Request.Headers.d['Content-Type'] = 'application/json'; $c.Request.Body.text = '{"model":"gpt-5"}'

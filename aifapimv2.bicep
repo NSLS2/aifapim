@@ -142,6 +142,9 @@ param transcriptionCatalogJson string = '[]'
 @description('Write one Application Insights trace per request to the five inference APIs that names the caller (the subscription of a key, or the object id of a token caller), with the request id, API, product and model. Join it to ApiManagementGatewayLlmLog on CorrelationId for tokens per caller. Needed for keyless callers of the open product, which have no subscription to name them in the gateway log; harmless for keyed callers.')
 param usageTrace bool = false
 
+@description('Client ID (appId) of the Entra app the web assistant signs in with. A keyless request whose token was issued to this app (azp, or appid in a v1 token) gets the Agent Client value "assistant" in the metrics and the usage trace. Not a secret. Empty: no request is labelled assistant.')
+param assistantClientId string = ''
+
 @description('Days the gateway LLM log (prompts and answers, ApiManagementGatewayLlmLog) is kept in all, 365 searchable then long-term storage. Prod keeps the 4383 maximum; dev sets 365.')
 @minValue(365)
 @maxValue(4383)
@@ -296,6 +299,7 @@ func wafAllowList(ips array) array => filter(ips, ip => contains(ip, '/') ? true
 //   __SECONDARY_ONLY_MODELS__ -> secondaryOnlyModelList (models in the first region only; the two
 //                             OpenAI policies start those requests on the secondary backend)
 //   <!-- __REQUEST_LOG__ --> -> inboundLogXml (usage trace and request body log blocks, or nothing)
+//   __ASSISTANT_CLIENT_ID__ -> assistantClientId (its requests get Agent Client "assistant")
 var secondaryModelList = '|${join(map(modelDeployments[0], d => d.name), '|')}|'
 var primaryModelNames = length(modelDeployments) > 1 ? map(modelDeployments[1], d => d.name) : []
 var secondaryOnlyModelList = '|${join(map(filter(modelDeployments[0], d => !contains(primaryModelNames, d.name)), d => d.name), '|')}|'
@@ -316,7 +320,7 @@ var quotaTierMarker = '<!-- __QUOTA_TIER__ -->'
 var quotaDayCases = join(map(items(tokenQuotaTiers), t => 'if (tier == &quot;${t.key}&quot;) { return ${t.value.dayMillions}000000L; }'), '\n    ')
 var quotaMonthCases = join(map(items(tokenQuotaTiers), t => 'if (tier == &quot;${t.key}&quot;) { return ${t.value.monthMillions}000000L; }'), '\n    ')
 var quotaTiersXml = replace(replace(replace(loadTextContent('apim_policies/QuotaTiers_Fragment.xml'), '__QUOTA_DAY_CASES__', quotaDayCases), '__QUOTA_MONTH_CASES__', quotaMonthCases), '__USAGE_TRACE__', usageTraceXml)
-var openApiXml = replace(replace(replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/AOAI_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__AUDIO_REQUESTS_PER_MINUTE__', string(audioRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList), quotaTierMarker, quotaTiersXml)
+var openApiXml = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/AOAI_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__AUDIO_REQUESTS_PER_MINUTE__', string(audioRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId)
 
 // Anthropic API policy (multi-region retry variant).
 // The claude-auto block (apim_policies/ClaudeAuto_Fragment.xml) replaces the
@@ -325,16 +329,16 @@ var openApiXml = replace(replace(replace(replace(replace(replace(replace(replace
 // are filled in here and the metric namespace is filled in afterwards.
 var claudeAutoMarker = '<!-- __CLAUDE_AUTO__ -->'
 var claudeAutoXml = empty(claudeAuto) ? '' : replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/ClaudeAuto_Fragment.xml')), '__CLAUDE_AUTO_URL__', '${anthropicServiceUrlPrimary}/v1/messages'), '__CLAUDE_AUTO_CLASSIFIER__', claudeAuto.classifierModel), '__CLAUDE_AUTO_SIMPLE__', claudeAuto.simpleModel), '__CLAUDE_AUTO_MEDIUM__', claudeAuto.mediumModel), '__CLAUDE_AUTO_COMPLEX__', claudeAuto.complexModel)
-var anthropicApiXml = replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Anthropic_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), claudeAutoMarker, claudeAutoXml), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), quotaTierMarker, quotaTiersXml)
+var anthropicApiXml = replace(replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Anthropic_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), claudeAutoMarker, claudeAutoXml), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId)
 
 // OpenAI v1 Messages API policy (multi-region retry variant).
-var openaiV1MessagesApiXml = replace(replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/OpenAIv1Messages_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList), quotaTierMarker, quotaTiersXml)
+var openaiV1MessagesApiXml = replace(replace(replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/OpenAIv1Messages_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId)
 
 // Black Forest Labs API policy (multi-region retry variant).
-var bflApiXml = replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/BlackForestLabs_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), quotaTierMarker, quotaTiersXml)
+var bflApiXml = replace(replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/BlackForestLabs_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId)
 
 // MAI image API policy (one backend, no failover: the models are in the secondary region only).
-var maiApiXml = replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/MAI_Image_Policy-Managed_Identity_with_Retry.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), quotaTierMarker, quotaTiersXml)
+var maiApiXml = replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/MAI_Image_Policy-Managed_Identity_with_Retry.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId)
 
 // Catalog API policy: static return-response, no backend.
 // Sentinels replaced: __ALLOWED_CLIENT_IPS__ (IP filter), __CATALOG_JSON__ (chat model list

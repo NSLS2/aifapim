@@ -15,11 +15,15 @@
              subscription directly: context.Subscription is null without a key. -->
         <set-variable name="usageId" value="@(context.Subscription == null ? (string)context.Variables.GetValueOrDefault(&quot;callerId&quot;, &quot;&quot;) : context.Subscription.Id)" />
         <set-variable name="usageName" value="@(context.Subscription == null ? (string)context.Variables.GetValueOrDefault(&quot;callerName&quot;, &quot;&quot;) : context.Subscription.Name)" />
-        <!-- Which tool called, for statistics only: a client sets both headers itself, so
-             never use this to decide access. X-Agent-Client wins when it is one of the
-             four known names; otherwise the User-Agent is matched; anything else is
-             "other". Kept to five values so the Agent Client metric dimension stays small. -->
+        <!-- Which tool called, for statistics only: never use this to decide access. The
+             web assistant is told by the client app of its token (callerClient, set by the
+             open product from the validated token), so it is "assistant". Otherwise a
+             client sets both headers itself: X-Agent-Client wins when it is one of the
+             four known names, then the User-Agent is matched, and anything else is
+             "other". Kept to six values so the Agent Client metric dimension stays small. -->
         <set-variable name="agentClient" value="@{
+            var c = (string)context.Variables.GetValueOrDefault(&quot;callerClient&quot;, &quot;&quot;);
+            if (c.Length &gt; 0 &amp;&amp; c == &quot;__ASSISTANT_CLIENT_ID__&quot;) { return &quot;assistant&quot;; }
             var h = context.Request.Headers.GetValueOrDefault(&quot;X-Agent-Client&quot;, &quot;&quot;).Trim().ToLowerInvariant();
             if (h == &quot;opencode&quot; || h == &quot;opencode2&quot; || h == &quot;claude&quot; || h == &quot;codex&quot;) { return h; }
             var ua = context.Request.Headers.GetValueOrDefault(&quot;User-Agent&quot;, &quot;&quot;).ToLowerInvariant();

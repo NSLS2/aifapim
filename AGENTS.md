@@ -345,6 +345,12 @@ Fetch the keys with
       custom metrics cap each dimension at 100 unique values and each namespace
       at 1,000 time series (extra values are dropped silently), so they are not
       a record of who used what.
+    - **The web assistant is told by its token, not a header.** The five
+      inference policies set `agentClient` (the `Agent Client` metric dimension
+      and the trace's `AgentClient`) to `assistant` when `callerClient` equals
+      the `assistantClientId` parameter (the appId of the assistant's sign-in
+      app), before the `X-Agent-Client` and `User-Agent` matching. Empty
+      parameter: nothing is `assistant`. Keyed requests have no `callerClient`.
     - **Entra side (not in this repository: the `bicep` repository,
       `entra/n2c.bicep`, module `aifapim`).** The gateway API app (N2SN AI
       Gateway, shared by dev and prod) has a delegated scope
