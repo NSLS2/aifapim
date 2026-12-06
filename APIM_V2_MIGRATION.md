@@ -187,7 +187,7 @@ Private endpoints in subnet `pe` -> existing Foundry accounts (East US, East US 
 | Gateway to storage, Event Hub | Trusted-service bypass or private endpoint | Private endpoints (trusted-service access for the gateway data plane ended March 2026) |
 | Deploy ordering | One-at-a-time writes (Developer "ServiceLocked race") | Kept first, relax after dev shows it is not needed |
 | Subscriptions | People, services, beamlines, catalog poller | Recreated with the same key values (companion repo); the built-in all-access subscription `master` is suspended by hand |
-| Which tool called | A policy variable `agentClient` (the `X-Agent-Client` header if it is one of `opencode`, `opencode2`, `claude`, `codex`, else matched from `User-Agent`, else `other`), logged with `User-Agent` and added to the usage trace and token metrics. Statistics only: a client sets both headers itself | Same files, merged from `main`; the headers are to be checked through Front Door |
+| Which tool called | A policy variable `agentClient` (`assistant` when a keyless request's token was issued to the `assistantClientId` app, else the `X-Agent-Client` header if it is one of `opencode`, `opencode2`, `claude`, `codex`, else matched from `User-Agent`, else `other`), logged with `User-Agent` and added to the usage trace and token metrics. Statistics only: a client sets both headers itself | Same files, merged from `main`; the headers are to be checked through Front Door |
 | Dashboard | Grafana dashboard with cost panels | The same dashboard: its Environment variable gains the v2 workspaces (Dev v2 now, Prod v2 when that stack exists) and a v2 edge row. The cost panels are empty for v2 (shared Foundry accounts, billed to Classic). The Classic options go at cutover |
 
 ## Usage and cost

@@ -208,6 +208,11 @@ param openProductEnabled = true
 // when you use an open product, which has no subscription to name the caller.
 param usageTrace = false
 
+// Client ID (appId) of the Entra app a web assistant signs in with. Keyless
+// requests whose token that app asked for are counted as Agent Client
+// "assistant" in the metrics and the usage trace. Empty: none are.
+param assistantClientId = ''
+
 // ---- Request body log (optional) ----
 // Off by default. When true, the gateway writes the raw body of every POST to
 // a write-once blob and a function loads a searchable copy into a separate
