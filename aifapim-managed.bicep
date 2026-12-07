@@ -129,6 +129,31 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   }
 }
 
+// The workspace refuses to be created without Application Insights ("Missing dependent resources
+// in workspace json"), although the schema lists it as optional.
+resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+  name: 'law-ml-${unique}'
+  location: location
+  tags: tags
+  properties: {
+    sku: {
+      name: 'PerGB2018'
+    }
+    retentionInDays: 30
+  }
+}
+
+resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
+  name: 'appi-ml-${unique}'
+  location: location
+  tags: tags
+  kind: 'web'
+  properties: {
+    Application_Type: 'web'
+    WorkspaceResourceId: logs.id
+  }
+}
+
 resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
   name: workspaceName
   location: location
@@ -142,6 +167,7 @@ resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
     storageAccount: storage.id
     keyVault: keyVault.id
     containerRegistry: registry.id
+    applicationInsights: appInsights.id
     publicNetworkAccess: 'Disabled'
     allowPublicAccessWhenBehindVnet: false
     managedNetwork: {
