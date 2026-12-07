@@ -3,7 +3,7 @@
 //
 // The workspace has a managed network that allows only approved outbound traffic: the required
 // rules to its own storage, key vault and registry are added by Azure, and the hosts in
-// huggingFaceHosts get FQDN rules (the managed firewall is created with the first one). The
+// outboundHosts get FQDN rules (the managed firewall is created with the first one). The
 // workspace and every endpoint have public access disabled; the gateway reaches them through a
 // private endpoint in its own network (managedWorkspace in aifapimv2.bicep) and calls them with
 // its managed identity, which gets only the score action on this workspace.
@@ -41,9 +41,10 @@ type managedModel = {
 @description('The models to serve, one managed online endpoint with one deployment each. Removing a model from the list does not delete its endpoint (incremental deployment): delete it by hand.')
 param managedModels managedModel[] = []
 
-@description('Hosts the models may download from, each an FQDN outbound rule on the managed network (ports 80 and 443). Default: Hugging Face model downloads (huggingface.co/docs/hub/en/models-downloading; the live list is https://huggingface.co/.well-known/meta.json).')
-param huggingFaceHosts array = [
+@description('Hosts the models may download from, each an FQDN outbound rule on the managed network (ports 80 and 443). Default: Hugging Face model downloads (huggingface.co/docs/hub/en/models-downloading; the live list is https://huggingface.co/.well-known/meta.json) and the Docker Hub pull of the serving image for the Hugging Face collection (Microsoft Learn, how-to-network-isolation-model-catalog, and Docker\'s allowlist).')
+param outboundHosts array = [
   'huggingface.co'
+  'cdn-lfs.huggingface.co'
   'cas-server.xethub.hf.co'
   'cas-server.xethub-eu.hf.co'
   'transfer.xethub.hf.co'
@@ -52,6 +53,12 @@ param huggingFaceHosts array = [
   'us.gcp.cdn.hf.co'
   'cdn-lfs-us-1.hf.co'
   'cdn-lfs-eu-1.hf.co'
+  'docker.io'
+  'registry-1.docker.io'
+  'auth.docker.io'
+  'production.cloudflare.docker.com'
+  'production.cloudfront.docker.com'
+  'cdn.auth0.com'
 ]
 
 @description('SKU of the managed firewall that enforces the FQDN rules.')
@@ -174,7 +181,7 @@ resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
       isolationMode: 'AllowOnlyApprovedOutbound'
       firewallSku: firewallSku
       managedNetworkKind: 'V1'
-      outboundRules: toObject(huggingFaceHosts, h => 'fqdn-${replace(h, '.', '-')}', h => {
+      outboundRules: toObject(outboundHosts, h => 'fqdn-${replace(h, '.', '-')}', h => {
         type: 'FQDN'
         destination: h
       })
