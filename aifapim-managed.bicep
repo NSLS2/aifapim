@@ -11,7 +11,8 @@
 // A gated model (gated: true) reads the Hugging Face token from the workspace connection
 // HuggingFaceTokenConnection (key HF_TOKEN). The connection is made by hand after the workspace
 // exists, not here, so a redeployment never overwrites the token. Deploy with an empty
-// managedModels first, make the connection, then deploy again with the models.
+// managedModels first, provision the managed network (provisionManagedNetwork), make the
+// connection, then deploy again with the models.
 
 @description('Region of the workspace and the endpoints: where the Azure Machine Learning quota for the instance types is.')
 param location string = resourceGroup().location
@@ -152,7 +153,9 @@ resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
         destination: h
       })
     }
-    provisionNetworkNow: true
+    // No provisionNetworkNow: the network's private endpoints need networkApprover, which can only
+    // be assigned once the workspace identity exists. The network is provisioned by hand after
+    // this deployment, or by the first endpoint, which depends on the role.
   }
 }
 
@@ -167,11 +170,12 @@ resource networkApprover 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
   }
 }
 
-// Role names are unique in the tenant, so each resource group has its own.
+// Role names are unique in the tenant and group names only in a subscription, so the name carries
+// the suffix of the group and subscription as well.
 resource scorerRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   name: guid(resourceGroup().id, 'AIFAPIM Online Endpoint Scorer')
   properties: {
-    roleName: 'AIFAPIM Online Endpoint Scorer (${resourceGroup().name})'
+    roleName: 'AIFAPIM Online Endpoint Scorer (${resourceGroup().name}, ${unique})'
     description: 'Call (score) the online endpoints of the managed models workspace, and nothing else.'
     type: 'CustomRole'
     permissions: [
