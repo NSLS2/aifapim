@@ -1,0 +1,223 @@
+// Managed compute models: Azure Machine Learning registry models (Hugging Face and others) on
+// managed online endpoints, in their own resource group, for the v2 gateway (aifapimv2.bicep).
+//
+// The workspace has a managed network that allows only approved outbound traffic: the required
+// rules to its own storage, key vault and registry are added by Azure, and the hosts in
+// huggingFaceHosts get FQDN rules (the managed firewall is created with the first one). The
+// workspace and every endpoint have public access disabled; the gateway reaches them through a
+// private endpoint in its own network (managedWorkspace in aifapimv2.bicep) and calls them with
+// its managed identity, which gets only the score action on this workspace.
+//
+// A gated model (gated: true) reads the Hugging Face token from the workspace connection
+// HuggingFaceTokenConnection (key HF_TOKEN). The connection is made by hand after the workspace
+// exists, not here, so a redeployment never overwrites the token. Deploy with an empty
+// managedModels first, make the connection, then deploy again with the models.
+
+@description('Region of the workspace and the endpoints: where the Azure Machine Learning quota for the instance types is.')
+param location string = resourceGroup().location
+
+@description('Tags to apply to all resources.')
+param tags object = {
+  'managed-by': 'bicep'
+  project: 'aifapim'
+  repository: 'NSLS2/aifapim'
+}
+
+type managedModel = {
+  @description('Short name, used in the endpoint name and the gateway route. Lower-case letters, digits and hyphens, starting with a letter, at most 18 characters.')
+  @maxLength(18)
+  name: string
+  @description('Registry asset id of the model, such as azureml://registries/HuggingFace/models/facebook-sam3/versions/8.')
+  model: string
+  @description('VM size of the instances, such as Standard_NC4as_T4_v3. It must be in the model\'s allowed list (if it has one) and in the quota of location.')
+  instanceType: string
+  @minValue(1)
+  instanceCount: int
+  @description('The model is gated on Hugging Face: the endpoint reads the token from the workspace connection HuggingFaceTokenConnection.')
+  gated: bool
+}
+
+@description('The models to serve, one managed online endpoint with one deployment each. Removing a model from the list does not delete its endpoint (incremental deployment): delete it by hand.')
+param managedModels managedModel[] = []
+
+@description('Hosts the models may download from, each an FQDN outbound rule on the managed network (ports 80 and 443). Default: Hugging Face model downloads (huggingface.co/docs/hub/en/models-downloading; the live list is https://huggingface.co/.well-known/meta.json).')
+param huggingFaceHosts array = [
+  'huggingface.co'
+  'cas-server.xethub.hf.co'
+  'cas-server.xethub-eu.hf.co'
+  'transfer.xethub.hf.co'
+  'transfer.xethub-eu.hf.co'
+  'us.aws.cdn.hf.co'
+  'us.gcp.cdn.hf.co'
+  'cdn-lfs-us-1.hf.co'
+  'cdn-lfs-eu-1.hf.co'
+]
+
+@description('SKU of the managed firewall that enforces the FQDN rules.')
+@allowed([
+  'Basic'
+  'Standard'
+])
+param firewallSku string = 'Basic'
+
+@description('Name of the v2 gateway (API Management) that calls the endpoints.')
+param gatewayName string
+
+@description('Resource group of the v2 gateway.')
+param gatewayResourceGroup string
+
+var unique = uniqueString(resourceGroup().id, subscription().id)
+var workspaceName = 'mlw-${unique}'
+
+resource gateway 'Microsoft.ApiManagement/service@2024-05-01' existing = {
+  name: gatewayName
+  scope: resourceGroup(gatewayResourceGroup)
+}
+
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: 'stml${unique}'
+  location: location
+  tags: tags
+  sku: {
+    name: 'Standard_LRS'
+  }
+  kind: 'StorageV2'
+  properties: {
+    allowBlobPublicAccess: false
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+    networkAcls: {
+      defaultAction: 'Deny'
+      bypass: 'AzureServices'
+    }
+  }
+}
+
+// No purge protection: a deleted dev group must be able to come back under the same names.
+resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: 'kv-ml-${unique}'
+  location: location
+  tags: tags
+  properties: {
+    tenantId: tenant().tenantId
+    sku: {
+      family: 'A'
+      name: 'standard'
+    }
+    enableRbacAuthorization: true
+    networkAcls: {
+      defaultAction: 'Deny'
+      bypass: 'AzureServices'
+    }
+  }
+}
+
+// Premium: the managed network reaches a registry with public access disabled through a private
+// endpoint, which needs Premium.
+resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+  name: 'acrml${unique}'
+  location: location
+  tags: tags
+  sku: {
+    name: 'Premium'
+  }
+  properties: {
+    adminUserEnabled: false
+    publicNetworkAccess: 'Disabled'
+    networkRuleBypassOptions: 'AzureServices'
+  }
+}
+
+resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
+  name: workspaceName
+  location: location
+  tags: tags
+  kind: 'Default'
+  identity: {
+    type: 'SystemAssigned'
+  }
+  properties: {
+    friendlyName: 'AIFAPIM managed models'
+    storageAccount: storage.id
+    keyVault: keyVault.id
+    containerRegistry: registry.id
+    publicNetworkAccess: 'Disabled'
+    allowPublicAccessWhenBehindVnet: false
+    managedNetwork: {
+      isolationMode: 'AllowOnlyApprovedOutbound'
+      firewallSku: firewallSku
+      managedNetworkKind: 'V1'
+      outboundRules: toObject(huggingFaceHosts, h => 'fqdn-${replace(h, '.', '-')}', h => {
+        type: 'FQDN'
+        destination: h
+      })
+    }
+    provisionNetworkNow: true
+  }
+}
+
+// The workspace identity approves the private endpoints of its managed network to the storage,
+// key vault and registry (required since 2025-04-30).
+resource networkApprover 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(resourceGroup().id, workspaceName, 'NetworkConnectionApprover')
+  properties: {
+    principalId: workspace.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: resourceId('Microsoft.Authorization/roleDefinitions', 'b556d68e-0be0-4f35-a333-ad7ee1ce17ea') // Azure AI Enterprise Network Connection Approver
+  }
+}
+
+// Role names are unique in the tenant, so each resource group has its own.
+resource scorerRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'AIFAPIM Online Endpoint Scorer')
+  properties: {
+    roleName: 'AIFAPIM Online Endpoint Scorer (${resourceGroup().name})'
+    description: 'Call (score) the online endpoints of the managed models workspace, and nothing else.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
+          'Microsoft.MachineLearningServices/workspaces/onlineEndpoints/score/action'
+        ]
+      }
+    ]
+    assignableScopes: [
+      resourceGroup().id
+    ]
+  }
+}
+
+resource gatewayScorer 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(workspace.id, gateway.id, 'OnlineEndpointScorer')
+  scope: workspace
+  properties: {
+    principalId: gateway.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: scorerRole.id
+  }
+}
+
+module endpoints 'modules/managed-endpoint.bicep' = [for m in managedModels: {
+  name: 'managed-endpoint-${m.name}'
+  params: {
+    location: location
+    tags: tags
+    workspaceName: workspace.name
+    endpointName: '${m.name}-${unique}'
+    model: m.model
+    instanceType: m.instanceType
+    instanceCount: m.instanceCount
+    gated: m.gated
+  }
+  dependsOn: [
+    networkApprover
+  ]
+}]
+
+output workspaceName string = workspace.name
+output workspaceId string = workspace.id
+output managedModels array = [for (m, i) in managedModels: {
+  name: m.name
+  scoringUri: endpoints[i].outputs.scoringUri
+  deployment: endpoints[i].outputs.deploymentName
+}]
