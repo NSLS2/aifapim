@@ -41,23 +41,23 @@ type managedModel = {
 @description('The models to serve, one managed online endpoint with one deployment each. Removing a model from the list does not delete its endpoint (incremental deployment): delete it by hand.')
 param managedModels managedModel[] = []
 
-@description('Hosts the models may download from, each an FQDN outbound rule on the managed network (ports 80 and 443). Default: Hugging Face model downloads (huggingface.co/docs/hub/en/models-downloading; the live list is https://huggingface.co/.well-known/meta.json) and the Docker Hub pull of the serving image for the Hugging Face collection (Microsoft Learn, how-to-network-isolation-model-catalog, and Docker\'s allowlist).')
+@description('Hosts the models may download from, each an FQDN outbound rule on the managed network (ports 80 and 443). Default: Microsoft\'s list for Hugging Face models (Learn, how-to-managed-network, "Scenario: Use HuggingFace models"), the regional Hugging Face hosts it does not cover (https://huggingface.co/.well-known/meta.json), and the storage that anonymous Docker Hub pulls of the serving image are redirected to.')
 param outboundHosts array = [
   'huggingface.co'
-  'cdn-lfs.huggingface.co'
-  'cas-server.xethub.hf.co'
+  '*.huggingface.co'
+  'xethub.hf.co'
+  '*.xethub.hf.co'
   'cas-server.xethub-eu.hf.co'
-  'transfer.xethub.hf.co'
   'transfer.xethub-eu.hf.co'
   'us.aws.cdn.hf.co'
   'us.gcp.cdn.hf.co'
   'cdn-lfs-us-1.hf.co'
   'cdn-lfs-eu-1.hf.co'
   'docker.io'
-  'registry-1.docker.io'
-  'auth.docker.io'
+  '*.docker.io'
+  '*.docker.com'
   'production.cloudflare.docker.com'
-  'production.cloudfront.docker.com'
+  'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com'
   'cdn.auth0.com'
 ]
 
@@ -181,7 +181,7 @@ resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
       isolationMode: 'AllowOnlyApprovedOutbound'
       firewallSku: firewallSku
       managedNetworkKind: 'V1'
-      outboundRules: toObject(outboundHosts, h => 'fqdn-${replace(h, '.', '-')}', h => {
+      outboundRules: toObject(outboundHosts, h => 'fqdn-${replace(replace(h, '*', 'any'), '.', '-')}', h => {
         type: 'FQDN'
         destination: h
       })
