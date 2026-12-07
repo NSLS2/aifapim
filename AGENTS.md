@@ -843,7 +843,7 @@ aifapim.bicep                           # Orchestrator — start reading here
 aifapim.example.bicepparam              # Parameter template — copy to aifapim-<env>.bicepparam and customize
 aifapimv2-network.bicep                 # v2 gateway stacks: virtual network (plan: APIM_V2_MIGRATION.md)
 aifapimv2.bicep                         # v2 gateway stacks: Standard v2 gateway in front of the existing Foundry accounts
-aifapim-managed.bicep                   # Managed compute models: ML workspace with a managed network (approved outbound only), one online endpoint per registry model, score role for the v2 gateway
+aifapim-managed.bicep                   # Managed compute models: ML workspace with a managed network (internet outbound, private inbound), one online endpoint per registry model, score role for the v2 gateway
 model-catalog.example.json              # Example GET /catalog body loaded by the example parameter file
 llm-token-usage-workbook.example.bicep  # Reference snapshot only — NOT deployed (canonical in aifapim-config)
 modules/

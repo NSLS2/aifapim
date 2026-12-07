@@ -1,10 +1,11 @@
 // Managed compute models: Azure Machine Learning registry models (Hugging Face and others) on
 // managed online endpoints, in their own resource group, for the v2 gateway (aifapimv2.bicep).
 //
-// The workspace has a managed network that allows only approved outbound traffic: the required
-// rules to its own storage, key vault and registry are added by Azure, and the hosts in
-// outboundHosts get FQDN rules (the managed firewall is created with the first one). The
-// workspace and every endpoint have public access disabled; the gateway reaches them through a
+// The workspace has a managed network that allows internet outbound traffic, with private
+// endpoints to its own storage, key vault and registry. Approved-only outbound was tried on dev
+// (2026-12-07): the Hugging Face serving image could not be pulled with Microsoft's full host
+// list allowed, while the same deployment worked without a managed network. The workspace and
+// every endpoint have public access disabled; the gateway reaches them through a
 // private endpoint in its own network (managedWorkspace in aifapimv2.bicep) and calls them with
 // its managed identity, which gets only the score action on this workspace.
 //
@@ -40,33 +41,6 @@ type managedModel = {
 
 @description('The models to serve, one managed online endpoint with one deployment each. Removing a model from the list does not delete its endpoint (incremental deployment): delete it by hand.')
 param managedModels managedModel[] = []
-
-@description('Hosts the models may download from, each an FQDN outbound rule on the managed network (ports 80 and 443). Default: Microsoft\'s list for Hugging Face models (Learn, how-to-managed-network, "Scenario: Use HuggingFace models"), the regional Hugging Face hosts it does not cover (https://huggingface.co/.well-known/meta.json), and the storage that anonymous Docker Hub pulls of the serving image are redirected to.')
-param outboundHosts array = [
-  'huggingface.co'
-  '*.huggingface.co'
-  'xethub.hf.co'
-  '*.xethub.hf.co'
-  'cas-server.xethub-eu.hf.co'
-  'transfer.xethub-eu.hf.co'
-  'us.aws.cdn.hf.co'
-  'us.gcp.cdn.hf.co'
-  'cdn-lfs-us-1.hf.co'
-  'cdn-lfs-eu-1.hf.co'
-  'docker.io'
-  '*.docker.io'
-  '*.docker.com'
-  'production.cloudflare.docker.com'
-  'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com'
-  'cdn.auth0.com'
-]
-
-@description('SKU of the managed firewall that enforces the FQDN rules.')
-@allowed([
-  'Basic'
-  'Standard'
-])
-param firewallSku string = 'Basic'
 
 @description('Name of the v2 gateway (API Management) that calls the endpoints.')
 param gatewayName string
@@ -178,32 +152,12 @@ resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
     publicNetworkAccess: 'Disabled'
     allowPublicAccessWhenBehindVnet: false
     managedNetwork: {
-      isolationMode: 'AllowOnlyApprovedOutbound'
-      firewallSku: firewallSku
+      isolationMode: 'AllowInternetOutbound'
       managedNetworkKind: 'V1'
-      outboundRules: toObject(outboundHosts, h => 'fqdn-${replace(replace(h, '*', 'any'), '.', '-')}', h => {
-        type: 'FQDN'
-        destination: h
-      })
     }
     // No provisionNetworkNow: the network's private endpoints need networkApprover, which can only
     // be assigned once the workspace identity exists. The network is provisioned by hand after
     // this deployment, or by the first endpoint, which depends on the role.
-  }
-}
-
-// What the managed firewall allowed and denied: table AMLManagedNetworkEvent in law-ml-<unique>.
-resource networkEvents 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
-  name: 'managed-network-events'
-  scope: workspace
-  properties: {
-    workspaceId: logs.id
-    logs: [
-      {
-        category: 'ManagedNetworkEvent'
-        enabled: true
-      }
-    ]
   }
 }
 
