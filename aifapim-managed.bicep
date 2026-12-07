@@ -192,6 +192,21 @@ resource workspace 'Microsoft.MachineLearningServices/workspaces@2026-09-01' = {
   }
 }
 
+// What the managed firewall allowed and denied: table AMLManagedNetworkEvent in law-ml-<unique>.
+resource networkEvents 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'managed-network-events'
+  scope: workspace
+  properties: {
+    workspaceId: logs.id
+    logs: [
+      {
+        category: 'ManagedNetworkEvent'
+        enabled: true
+      }
+    ]
+  }
+}
+
 // The workspace identity approves the private endpoints of its managed network to the storage,
 // key vault and registry (required since 2025-04-30).
 resource networkApprover 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
