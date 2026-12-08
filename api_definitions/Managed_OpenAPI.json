@@ -1,0 +1,93 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "Managed compute models API",
+    "description": "Models that run on managed compute behind the gateway (GET /catalog/managed lists them with their routes and an example each). One route: POST /managed/v1/{name}/{route}, where name is the model and route one of the routes its catalog entry lists. The body is JSON. An image is sent as base64 or as a data:image/...;base64 URI; URLs and file paths are refused with 400.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/{name}/{route}": {
+      "post": {
+        "operationId": "scoreManagedModel",
+        "summary": "Call a route of a managed model",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The model, as listed by GET /catalog/managed (for example sam3).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "route",
+            "in": "path",
+            "required": true,
+            "description": "A route of that model, as listed by GET /catalog/managed (for example predict).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The model's answer, passed through unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not JSON, or the image is not base64 or a data:image URI of a PNG, JPEG, GIF, WEBP or BMP, or some text in the body is a URL."
+          },
+          "404": {
+            "description": "No such model, or the model has no such route."
+          },
+          "429": {
+            "description": "Over the per-caller limit for this model. Retry-After says when to try again."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKeyHeader": {
+        "type": "apiKey",
+        "name": "x-api-key",
+        "in": "header",
+        "description": "Subscription key issued by the gateway."
+      },
+      "entraToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Microsoft Entra ID access token for the gateway API. Without a subscription key it is the only credential (the open product); a service product with Entra authentication requires it together with the key."
+      }
+    }
+  },
+  "security": [
+    {
+      "apiKeyHeader": []
+    },
+    {
+      "entraToken": []
+    }
+  ]
+}

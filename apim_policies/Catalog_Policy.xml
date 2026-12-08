@@ -8,7 +8,7 @@
     <!-- Run the product-level policy: without <base /> a product's own rule (the
          NAT-pool lock on the internal service product) would not apply here. -->
     <base />
-    <!-- Static return-response: no backend call is made. Five bodies are baked
+    <!-- Static return-response: no backend call is made. Six bodies are baked
          in at deploy time by aifapim.bicep, each replacing the sentinel in its
          own set-body element with the XML-escaped JSON: the chat model catalog
          (model-catalog.json) for GET /catalog/chat and, until callers have
@@ -18,12 +18,14 @@
          catalog (embedding-catalog.json) for GET /catalog/embeddings, the
          speech-to-text catalog (transcription-catalog.json) for GET
          /catalog/transcriptions and the router catalog (router-catalog.json)
-         for GET /catalog/routers. The
+         for GET /catalog/routers and the managed model catalog (managed-catalog.json) for
+         GET /catalog/managed. The
          sentinels must appear only in set-body: they are replaced everywhere,
          and the catalog text is not valid inside an XML comment. The catalogs
          are separate on purpose: clients that build a chat model list from
          /catalog/chat must never see an image model, an embedding model, a
-         speech-to-text model or a router (a router serves Chat Completions only). -->
+         speech-to-text model, a router (a router serves Chat Completions only) or a managed
+         model (it is not called through any of the chat routes). -->
     <choose>
       <when condition="@(context.Operation.Id == &quot;getImageCatalog&quot;)">
         <return-response>
@@ -32,6 +34,15 @@
             <value>application/json</value>
           </set-header>
           <set-body>__IMAGE_CATALOG_JSON__</set-body>
+        </return-response>
+      </when>
+      <when condition="@(context.Operation.Id == &quot;getManagedCatalog&quot;)">
+        <return-response>
+          <set-status code="200" reason="OK" />
+          <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+          </set-header>
+          <set-body>__MANAGED_CATALOG_JSON__</set-body>
         </return-response>
       </when>
       <when condition="@(context.Operation.Id == &quot;getRouterCatalog&quot;)">

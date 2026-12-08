@@ -1,0 +1,181 @@
+<policies>
+    <inbound>
+        <!-- The ip-filter allow-list below is substituted at deploy time by
+             aifapimv2.bicep from the allowedClientIps parameter. -->
+        <ip-filter action="allow">
+              __ALLOWED_CLIENT_IPS__
+        </ip-filter>
+        <base />
+        <!-- Who is calling: as in the inference policies. A keyed request is named by its
+             subscription, a keyless one by the token the open product has validated. -->
+        <set-variable name="usageId" value="@(context.Subscription == null ? (string)context.Variables.GetValueOrDefault(&quot;callerId&quot;, &quot;&quot;) : context.Subscription.Id)" />
+        <set-variable name="usageName" value="@(context.Subscription == null ? (string)context.Variables.GetValueOrDefault(&quot;callerName&quot;, &quot;&quot;) : context.Subscription.Name)" />
+        <!-- Which tool called, for statistics only: never use this to decide access. See the
+             inference policies for the rules. -->
+        <set-variable name="agentClient" value="@{
+            var c = (string)context.Variables.GetValueOrDefault(&quot;callerClient&quot;, &quot;&quot;);
+            if (c.Length &gt; 0 &amp;&amp; c == &quot;__ASSISTANT_CLIENT_ID__&quot;) { return &quot;assistant&quot;; }
+            var h = context.Request.Headers.GetValueOrDefault(&quot;X-Agent-Client&quot;, &quot;&quot;).Trim().ToLowerInvariant();
+            if (h == &quot;opencode&quot; || h == &quot;opencode2&quot; || h == &quot;claude&quot; || h == &quot;codex&quot;) { return h; }
+            var ua = context.Request.Headers.GetValueOrDefault(&quot;User-Agent&quot;, &quot;&quot;).ToLowerInvariant();
+            if (ua.Contains(&quot;claude-cli&quot;) || ua.Contains(&quot;claude-code&quot;)) { return &quot;claude&quot;; }
+            if (ua.Contains(&quot;codex&quot;)) { return &quot;codex&quot;; }
+            if (System.Text.RegularExpressions.Regex.IsMatch(ua, &quot;opencode/(latest/)?2\\.&quot;)) { return &quot;opencode2&quot;; }
+            if (ua.Contains(&quot;opencode&quot;)) { return &quot;opencode&quot;; }
+            return &quot;other&quot;;
+        }" />
+        <!-- The models this gateway serves, filled in by aifapimv2.bicep from managedApiModels:
+             { name: { host, deployment, rpm, routes: { route: { image: path of the image field } } } }.
+             managedModel is the entry of the model in the URL, managedRoute the entry of its route;
+             both are empty when the name or the route is not listed, and nothing else decides what
+             is called: the host never comes from the request. The route is one path segment, and
+             it is rewritten into the backend path only after it matched a listed route. -->
+        <set-variable name="managedModel" value="@{
+            var models = JObject.Parse(@&quot;__MANAGED_MODELS__&quot;);
+            var name = context.Request.MatchedParameters.ContainsKey(&quot;name&quot;) ? context.Request.MatchedParameters[&quot;name&quot;] : &quot;&quot;;
+            return models[name] as JObject ?? new JObject();
+        }" />
+        <set-variable name="managedRoute" value="@{
+            var model = context.Variables.GetValueOrDefault&lt;JObject&gt;(&quot;managedModel&quot;, new JObject());
+            var routes = model[&quot;routes&quot;] as JObject;
+            var route = context.Request.MatchedParameters.ContainsKey(&quot;route&quot;) ? context.Request.MatchedParameters[&quot;route&quot;] : &quot;&quot;;
+            return (routes == null ? null : routes[route] as JObject) ?? new JObject();
+        }" />
+        <!-- The model name for the usage record and the metrics, only when it is a listed one. -->
+        <set-variable name="requestModel" value="@(((JObject)context.Variables[&quot;managedRoute&quot;]).Count &gt; 0 ? context.Request.MatchedParameters[&quot;name&quot;] : &quot;&quot;)" />
+        <!-- Requests per caller and model. A GPU instance is small, and the calls carry no tokens,
+             so the token limit does not cover them. The limit is the model's rpm. -->
+        <choose>
+            <when condition="@(((JObject)context.Variables[&quot;managedRoute&quot;]).Count &gt; 0)">
+                <rate-limit-by-key calls="@((int)((JObject)context.Variables[&quot;managedModel&quot;])[&quot;rpm&quot;])" renewal-period="60" counter-key="@(&quot;managed:&quot; + (string)context.Variables.GetValueOrDefault(&quot;requestModel&quot;, &quot;&quot;) + &quot;:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" />
+            </when>
+        </choose>
+        <!-- __QUOTA_TIER__ -->
+        <!-- __REQUEST_LOG__ -->
+        <choose>
+            <when condition="@(((JObject)context.Variables[&quot;managedRoute&quot;]).Count == 0)">
+                <return-response>
+                    <set-status code="404" reason="Not Found" />
+                    <set-header name="Content-Type" exists-action="override">
+                        <value>application/json</value>
+                    </set-header>
+                    <set-body>{"error":{"code":"model_or_route_not_found","message":"No such model or route. GET /catalog/managed lists the models and their routes."}}</set-body>
+                </return-response>
+            </when>
+        </choose>
+        <!-- The image is sent in the body, never fetched. The endpoint can reach the internet, so a
+             URL in the request would make the model fetch it, and the Hugging Face image loader
+             opens a local file path before it tries base64. Only JSON is accepted. The image field
+             of the route (a dotted path such as inputs or inputs.image) must be a string that is
+             either a data:image/(png|jpeg|gif|webp|bmp);base64, URI or plain base64, and what is
+             left must be base64 (the alphabet only, a length that is a multiple of 4) whose first
+             bytes are the signature of a PNG, JPEG, GIF, WEBP or BMP image: the alphabet has the
+             slash in it, so a path such as /etc/passwd would pass an alphabet check on its own. The
+             data URI prefix and any white space are removed, so the model gets plain base64. No
+             string or property name anywhere in the body, the parameters included, may contain
+             ://. Anything else is refused. managedBody is the body to send, or empty when the
+             request is refused. A body over 2,000,000 characters is refused, measured on the
+             body itself and not on Content-Length: the v2 gateway buffers at most 2 MiB of a
+             body for a policy. -->
+        <set-variable name="managedBody" value="@{
+            try {
+                var route = context.Variables.GetValueOrDefault&lt;JObject&gt;(&quot;managedRoute&quot;, new JObject());
+                var mediaType = context.Request.Headers.GetValueOrDefault(&quot;Content-Type&quot;, &quot;&quot;).Split(';')[0].Trim();
+                if (!mediaType.Equals(&quot;application/json&quot;, StringComparison.OrdinalIgnoreCase)) { return &quot;&quot;; }
+                var lengthText = context.Request.Headers.GetValueOrDefault(&quot;Content-Length&quot;, &quot;0&quot;);
+                if (lengthText.Length &gt; 7 || (lengthText.Length == 7 &amp;&amp; string.CompareOrdinal(lengthText, &quot;2000000&quot;) &gt; 0)) { return &quot;&quot;; }
+                var raw = context.Request.Body.As&lt;string&gt;(preserveContent: true);
+                if (raw.Length &gt; 2000000) { return &quot;&quot;; }
+                var body = JObject.Parse(raw);
+                foreach (var token in body.DescendantsAndSelf()) {
+                    var text = token as JValue;
+                    if (text != null &amp;&amp; text.Value is string &amp;&amp; ((string)text.Value).Contains(&quot;://&quot;)) { return &quot;&quot;; }
+                    var property = token as JProperty;
+                    if (property != null &amp;&amp; property.Name.Contains(&quot;://&quot;)) { return &quot;&quot;; }
+                }
+                var parts = ((string)route[&quot;image&quot;]).Split('.');
+                JObject holder = body;
+                for (var i = 0; i &lt; parts.Length - 1; i++) {
+                    holder = holder[parts[i]] as JObject;
+                    if (holder == null) { return &quot;&quot;; }
+                }
+                var field = holder[parts[parts.Length - 1]] as JValue;
+                if (field == null || !(field.Value is string)) { return &quot;&quot;; }
+                var image = System.Text.RegularExpressions.Regex.Replace((string)field.Value, &quot;^data:image/(png|jpeg|gif|webp|bmp);base64,&quot;, &quot;&quot;);
+                image = System.Text.RegularExpressions.Regex.Replace(image, &quot;\\s&quot;, &quot;&quot;);
+                if (image.Length &lt; 16 || image.Length % 4 != 0 || !System.Text.RegularExpressions.Regex.IsMatch(image, &quot;^[A-Za-z0-9+/]+={0,2}$&quot;)) { return &quot;&quot;; }
+                var h = Convert.FromBase64String(image.Substring(0, 16));
+                var png = h[0] == 0x89 &amp;&amp; h[1] == 0x50 &amp;&amp; h[2] == 0x4E &amp;&amp; h[3] == 0x47;
+                var jpeg = h[0] == 0xFF &amp;&amp; h[1] == 0xD8 &amp;&amp; h[2] == 0xFF;
+                var gif = h[0] == 0x47 &amp;&amp; h[1] == 0x49 &amp;&amp; h[2] == 0x46 &amp;&amp; h[3] == 0x38;
+                var webp = h[0] == 0x52 &amp;&amp; h[1] == 0x49 &amp;&amp; h[2] == 0x46 &amp;&amp; h[3] == 0x46 &amp;&amp; h[8] == 0x57 &amp;&amp; h[9] == 0x45 &amp;&amp; h[10] == 0x42 &amp;&amp; h[11] == 0x50;
+                var bmp = h[0] == 0x42 &amp;&amp; h[1] == 0x4D;
+                if (!(png || jpeg || gif || webp || bmp)) { return &quot;&quot;; }
+                holder[parts[parts.Length - 1]] = image;
+                return body.ToString(Newtonsoft.Json.Formatting.None);
+            } catch {
+                return &quot;&quot;;
+            }
+        }" />
+        <choose>
+            <when condition="@(string.IsNullOrEmpty((string)context.Variables[&quot;managedBody&quot;]))">
+                <return-response>
+                    <set-status code="400" reason="Bad Request" />
+                    <set-header name="Content-Type" exists-action="override">
+                        <value>application/json</value>
+                    </set-header>
+                    <set-body>{"error":{"code":"image_not_accepted","message":"Send a JSON body with the image as base64 or as a data:image/...;base64 URI (PNG, JPEG, GIF, WEBP or BMP). URLs and file paths are not accepted, and no text in the body may contain ://. The body is limited to 2,000,000 characters."}}</set-body>
+                </return-response>
+            </when>
+        </choose>
+        <set-body>@((string)context.Variables["managedBody"])</set-body>
+        <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+        </set-header>
+        <set-header name="Content-Encoding" exists-action="delete" />
+        <!-- The subscription key is the gateway's, not the model's. -->
+        <set-header name="x-api-key" exists-action="delete" />
+        <set-header name="azureml-model-deployment" exists-action="override">
+            <value>@((string)((JObject)context.Variables["managedModel"])["deployment"])</value>
+        </set-header>
+        <!-- The gateway's own identity replaces whatever Authorization the caller sent. It holds
+             only the score action on the workspace. -->
+        <authentication-managed-identity resource="https://ml.azure.com" />
+        <set-backend-service base-url="@(&quot;https://&quot; + (string)((JObject)context.Variables[&quot;managedModel&quot;])[&quot;host&quot;])" />
+        <rewrite-uri template="/{route}" copy-unmatched-params="false" />
+    </inbound>
+    <backend>
+        <!-- An endpoint answers 429 or 503 when it is busy. Other errors, a bad image for one, go
+             back to the caller unchanged, so a bad request does not load the GPU several times. -->
+        <retry condition="@(context.Response.StatusCode == 429 || context.Response.StatusCode == 503)" count="2" interval="1" delta="1" max-interval="4" first-fast-retry="false">
+            <forward-request buffer-request-body="true" timeout="__BACKEND_TIMEOUT__" />
+        </retry>
+    </backend>
+    <outbound>
+        <base />
+        <!-- Requests and their latency per model and caller. There are no tokens to count. -->
+        <emit-metric name="Managed Request Count" value="1" namespace="__METRIC_NAMESPACE__">
+            <dimension name="API ID" />
+            <dimension name="Subscription ID" value="@((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" />
+            <dimension name="Subscription Name" value="@((string)context.Variables.GetValueOrDefault(&quot;usageName&quot;, &quot;&quot;))" />
+            <dimension name="User ID" />
+            <dimension name="Product ID" />
+            <dimension name="Model" value="@((string)context.Variables.GetValueOrDefault(&quot;requestModel&quot;, &quot;&quot;))" />
+            <dimension name="X-Forwarded-For" value="@(context.Request.Headers.GetValueOrDefault(&quot;X-Forwarded-For&quot;, context.Request.IpAddress))" />
+            <dimension name="Agent Client" value="@((string)context.Variables.GetValueOrDefault(&quot;agentClient&quot;, &quot;&quot;))" />
+        </emit-metric>
+        <emit-metric name="Managed Request Latency" value="@(context.Elapsed.TotalMilliseconds)" namespace="__METRIC_NAMESPACE__">
+            <dimension name="API ID" />
+            <dimension name="Subscription ID" value="@((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" />
+            <dimension name="Subscription Name" value="@((string)context.Variables.GetValueOrDefault(&quot;usageName&quot;, &quot;&quot;))" />
+            <dimension name="User ID" />
+            <dimension name="Product ID" />
+            <dimension name="Model" value="@((string)context.Variables.GetValueOrDefault(&quot;requestModel&quot;, &quot;&quot;))" />
+            <dimension name="X-Forwarded-For" value="@(context.Request.Headers.GetValueOrDefault(&quot;X-Forwarded-For&quot;, context.Request.IpAddress))" />
+            <dimension name="Agent Client" value="@((string)context.Variables.GetValueOrDefault(&quot;agentClient&quot;, &quot;&quot;))" />
+        </emit-metric>
+    </outbound>
+    <on-error>
+        <base />
+    </on-error>
+</policies>
