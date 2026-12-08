@@ -214,6 +214,26 @@ param publicNetworkAccess string
 @description('The Azure Machine Learning workspace of the managed compute models (aifapim-managed.bicep), { name, resourceGroup }. When set, the gateway gets a private endpoint to it in this network, with its own private DNS zones. Empty: none.')
 param managedWorkspace object = {}
 
+type managedApiModel = {
+  @description('Short name, as in aifapim-managed.bicep: the {name} of the route, and the start of the endpoint name.')
+  name: string
+  @description('Host of the online endpoint, <endpoint>.<region>.inference.ml.azure.com. It resolves through the workspace private endpoint.')
+  host: string
+  @description('Name of the deployment of the endpoint that receives the calls.')
+  deployment: string?
+  @description('Calls per minute and caller for this model.')
+  @minValue(1)
+  requestsPerMinute: int
+  @description('The routes of the model that callers may use. name is the path the endpoint serves, one segment (predict, promptable-concept-segmentation). image is the dotted path of the image field in the JSON body (inputs, inputs.image): it must hold base64 or a data:image URI.')
+  routes: { name: string, image: string }[]
+}
+
+@description('The managed models the gateway serves on /managed/v1/{name}/{route}. Needs managedWorkspace: the API is deployed with it, and a model that is not listed answers 404. Everything the gateway calls is listed here, because the host never comes from the request.')
+param managedApiModels managedApiModel[] = []
+
+@description('Managed model catalog JSON array (id/name/provider/task/routes/residency/instance/notes/example per model). Populated in the bicepparam file via loadTextContent(\'./managed-catalog.json\'). Baked into the GET /catalog/managed return-response policy at deploy time.')
+param managedCatalogJson string = '[]'
+
 @description('Model deployments of each region, as in the Classic settings: the first list is the secondary region (eastus), the second the primary (eastus2). Only the names are used: they decide which models fail over, and which start on the secondary.')
 param modelDeployments array
 
@@ -343,11 +363,23 @@ var bflApiXml = replace(replace(replace(replace(replace(replace(replace(replace(
 // MAI image API policy (one backend, no failover: the models are in the secondary region only).
 var maiApiXml = replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/MAI_Image_Policy-Managed_Identity_with_Retry.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId)
 
+// Managed models API policy. The table of models is a JSON object written into a C# verbatim string
+// (double quotes doubled) inside an XML attribute, so it is escaped for both. It takes the usage
+// trace but not the request body log: that log is write-once, and the bodies here are images.
+var managedModelTable = string(toObject(managedApiModels, m => m.name, m => {
+  host: m.host
+  deployment: m.?deployment ?? 'default'
+  rpm: m.requestsPerMinute
+  routes: toObject(m.routes, r => r.name, r => { image: r.image })
+}))
+var managedApiXml = replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Managed_Policy.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), requestLogMarker, usageTraceXml), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId), '__MANAGED_MODELS__', xmlEscape(replace(managedModelTable, '"', '""')))
+
 // Catalog API policy: static return-response, no backend.
 // Sentinels replaced: __ALLOWED_CLIENT_IPS__ (IP filter), __CATALOG_JSON__ (chat model list
 // body), __IMAGE_CATALOG_JSON__ (image model list body), __EMBEDDING_CATALOG_JSON__
 // (embedding model list body), __TRANSCRIPTION_CATALOG_JSON__ (speech-to-text model list
-// body) and __ROUTER_CATALOG_JSON__ (model router list body).
+// body), __ROUTER_CATALOG_JSON__ (model router list body) and __MANAGED_CATALOG_JSON__ (managed
+// model list body).
 // The JSON is XML-escaped (& first) because it lands in element text; APIM
 // unescapes it, so the response body is the original JSON.
 var catalogJsonXml = replace(replace(replace(catalogJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')
@@ -355,7 +387,8 @@ var embeddingCatalogJsonXml = replace(replace(replace(embeddingCatalogJson, '&',
 var transcriptionCatalogJsonXml = replace(replace(replace(transcriptionCatalogJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')
 var routerCatalogJsonXml = replace(replace(replace(routerCatalogJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')
 var imageCatalogJsonXml = replace(replace(replace(imageCatalogJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')
-var catalogApiXml = replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Catalog_Policy.xml')), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__ROUTER_CATALOG_JSON__', routerCatalogJsonXml), '__TRANSCRIPTION_CATALOG_JSON__', transcriptionCatalogJsonXml), '__EMBEDDING_CATALOG_JSON__', embeddingCatalogJsonXml), '__IMAGE_CATALOG_JSON__', imageCatalogJsonXml), '__CATALOG_JSON__', catalogJsonXml)
+var managedCatalogJsonXml = replace(replace(replace(managedCatalogJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')
+var catalogApiXml = replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Catalog_Policy.xml')), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__MANAGED_CATALOG_JSON__', managedCatalogJsonXml), '__ROUTER_CATALOG_JSON__', routerCatalogJsonXml), '__TRANSCRIPTION_CATALOG_JSON__', transcriptionCatalogJsonXml), '__EMBEDDING_CATALOG_JSON__', embeddingCatalogJsonXml), '__IMAGE_CATALOG_JSON__', imageCatalogJsonXml), '__CATALOG_JSON__', catalogJsonXml)
 
 // Azure OpenAI data-plane inference spec is pinned locally so deployments are
 // deterministic and do not depend on github.com being reachable at deploy time.
@@ -385,6 +418,10 @@ var maiApiName = 'mai-image-api'
 var maiApiPath = 'mai/v1'
 var maiApiDisplayName = 'Microsoft MAI Image API'
 
+var managedApiName = 'managed-models-api'
+var managedApiPath = 'managed/v1'
+var managedApiDisplayName = 'Managed Models API'
+
 // What Front Door lets through to the gateway. The Azure OpenAI API has no path prefix, so its
 // operations start at /deployments and /models (measured on Classic prod: both are in use). The last
 // entry is the health path of the gateway.
@@ -393,6 +430,7 @@ var edgeKnownPaths = [
   anthropicApiPath
   bflApiPath
   maiApiPath
+  managedApiPath
   catalogApiPath
   'deployments'
   'models'
@@ -857,6 +895,26 @@ module api 'modules/api.bicep' = {
     catalogProductDescription: catalogProductDescription
     serviceProducts: serviceProductsResolved
   }
+}
+
+// The managed models API, in every product that holds the inference APIs. Deployed with the
+// workspace private endpoint: without it nothing can be reached.
+module managedApi 'modules/managed-api.bicep' = if (!empty(managedWorkspace)) {
+  name: 'managed-api'
+  params: {
+    apimName: apiManagementServiceName
+    apiName: managedApiName
+    apiPath: managedApiPath
+    apiDisplayName: managedApiDisplayName
+    openApiSpec: loadTextContent('api_definitions/Managed_OpenAPI.json')
+    policyXml: managedApiXml
+    aiLoggerId: apiManagement.outputs.aiLoggerId
+    loggedRequestHeaders: api.outputs.loggedRequestHeaders
+    productNames: concat([apimProductName], map(serviceProducts, p => p.name))
+  }
+  dependsOn: [
+    managedWorkspaceEndpoint
+  ]
 }
 
 // Monitoring Metrics Publisher on App Insights, so the custom token metrics appear.

@@ -830,3 +830,5 @@ resource serviceProductApi 'Microsoft.ApiManagement/service/products/apis@2024-0
   name: link.api
   dependsOn: [serviceProductPolicy]
 }]
+
+output loggedRequestHeaders array = loggedRequestHeaders

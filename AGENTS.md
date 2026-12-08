@@ -204,6 +204,49 @@ Fetch the keys with
     Output is always one PNG; width and height are at least 768 with a total of
     at most 2,359,296 pixels. Grouped under `apimProductName` product and the
     service products.
+  - `managed-models-api` — path `managed/v1`, `POST /{name}/{route}`, **v2
+    only** (`modules/managed-api.bicep`, written after `api.bicep`; Classic has
+    none and its `/catalog/managed` is `[]`). It serves the models of
+    `aifapim-managed.bicep`. It is deployed when `managedWorkspace` is set;
+    `managedApiModels` (`{ name, host, deployment?, requestsPerMinute, routes:
+    [{ name, image }] }`) lists what it calls, and
+    `apim_policies/Managed_Policy.xml` gets the list as a JSON object in a C#
+    verbatim string (`__MANAGED_MODELS__`, double quotes doubled, then
+    XML-escaped). Nothing from the request chooses the host: the name and the
+    route in the URL must be listed, the route is one path segment and is
+    rewritten into the backend path (`rewrite-uri /{route}`, no query string)
+    only after it matched, and an unlisted name or route is 404. The gateway
+    calls the endpoint with its own identity (`authentication-managed-identity`
+    for `https://ml.azure.com`, which replaces the caller's `Authorization`),
+    deletes `x-api-key` and sets `azureml-model-deployment`. The endpoint has
+    internet outbound, so **an image is never a URL**: the policy accepts JSON
+    only, a string in the route's image field (`image`: `inputs` or
+    `inputs.image`) that is plain base64 or a
+    `data:image/(png|jpeg|gif|webp|bmp);base64,` URI (the prefix and white space
+    are removed, the model gets plain base64), whose first decoded bytes are an
+    image signature (the base64 alphabet has the slash, and the Hugging Face
+    loader opens a local path before it tries base64), and refuses any string or
+    property name anywhere in the body that contains `://`. The body is measured
+    on the body itself, not on Content-Length, and is refused over 2,000,000
+    characters (the v2 gateway buffers at most 2 MiB for a policy, so a larger
+    image has to be scaled down first). All of that is 400 `image_not_accepted`.
+    Per caller and model it limits calls with `rate-limit-by-key`
+    (`managed:<model>:<usageId>`, the model's `requestsPerMinute`), runs the
+    quota tier fragment (a blocked key is refused) and the usage trace, and
+    emits `Managed Request Count` and `Managed Request Latency` (no tokens). It
+    does **not** use the request body log: that log is write-once and these
+    bodies are images. Retries only 429 and 503. The API is in the user product
+    and the service products. Check the expressions with `pwsh -NoProfile -File
+    tests/policy/managed-policy-test.ps1` (78 checks; fake context, so APIM's
+    allowed-types list is not checked). `GET /catalog/managed` (operation
+    `getManagedCatalog`, baked in from `managed-catalog.json` in
+    `aifapim-config` through `managedCatalogJson`) lists the models, their
+    routes and one example each. **Not verified until the dev run:** the
+    endpoint host form (`<endpoint>.<region>.inference.ml.azure.com`, compare
+    with `scoringUri`), that the score-only role is enough for the call over the
+    private path, that `rewrite-uri` and `set-backend-service` accept the
+    expressions as written, and how the gateway answers a body above its 2 MiB
+    buffer before the policy's own check.
   - `catalog-api` — path `catalog`, `GET /catalog/chat`, `GET /catalog/images`,
     `GET /catalog/embeddings`, `GET /catalog/transcriptions` and
     `GET /catalog/routers`. `GET /catalog` is the old name of
@@ -861,6 +904,7 @@ modules/
   keyvault-role.bicep           # Key Vault RBAC for the APIM system-assigned identity
   llm-latency-alerts.bicep      # Scheduled-query latency alerts on ApiManagementGatewayLogs
   log-analytics-workspace.bicep # Log Analytics workspace
+  managed-api.bicep             # Managed models API of the v2 gateway (aifapimv2.bicep managedApiModels): API, policy, diagnostic, product links
   managed-endpoint.bicep        # Managed online endpoint and deployment of one registry model (aifapim-managed.bicep)
   ml-workspace-private-endpoint.bicep # Private endpoint and DNS zone group for the managed models workspace (aifapimv2.bicep managedWorkspace)
   network.bicep                 # APIM subnet (added to regions[0] vnet)
@@ -877,6 +921,7 @@ apim_policies/                  # APIM policy XML (loaded inline via loadTextCon
                                 #   QuotaTiers_Fragment.xml  (the caller's quota tier and limits; inserted into the five inference policies)
                                 #   BlackForestLabs_Policy-...MultiRegion.xml  (FLUX.2-pro provider route)
                                 #   MAI_Image_Policy-...Retry.xml  (MAI image routes; one backend)
+                                #   Managed_Policy.xml  (managed models, v2 only: model table, image checks, managed identity)
                                 #   Catalog_Policy.xml  (return-response; no backend)
 api_definitions/                # OpenAPI specs (loaded inline via loadTextContent):
                                 #   AzureOpenAI_inference_2024-10-21.yaml  (root API; vendored from azure-rest-api-specs)
@@ -884,6 +929,7 @@ api_definitions/                # OpenAPI specs (loaded inline via loadTextConte
                                 #   AzureAnthropic_OpenAPI.json            (Anthropic Messages API)
                                 #   BlackForestLabs_OpenAPI.json           (POST /flux-2-pro; Black Forest Labs route)
                                 #   MAI_Image_OpenAPI.json                 (POST /images/generations and /images/edits)
+                                #   Managed_OpenAPI.json                   (POST /{name}/{route}; managed models, v2 only)
                                 #   Catalog_OpenAPI.json                   (GET /catalog, /catalog/images, /catalog/embeddings and /catalog/transcriptions; static model lists)
 ```
 
