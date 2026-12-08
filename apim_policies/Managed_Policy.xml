@@ -147,7 +147,7 @@
     <backend>
         <!-- An endpoint answers 429 or 503 when it is busy. Other errors, a bad image for one, go
              back to the caller unchanged, so a bad request does not load the GPU several times. -->
-        <retry condition="@(context.Response.StatusCode == 429 || context.Response.StatusCode == 503)" count="3" interval="1" delta="1" max-interval="4" first-fast-retry="false">
+        <retry condition="@(context.Response.StatusCode == 429 || context.Response.StatusCode == 503)" count="2" interval="1" delta="1" max-interval="4" first-fast-retry="false">
             <forward-request buffer-request-body="true" timeout="__BACKEND_TIMEOUT__" />
         </retry>
     </backend>

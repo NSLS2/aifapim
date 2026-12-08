@@ -200,6 +200,7 @@ Check (($x.policies.inbound.'rewrite-uri'.template -eq '/{route}') -and ($x.poli
 Check ($x.policies.inbound.'set-backend-service'.'base-url'.Contains('managedModel')) 'the backend host comes from the model table'
 Check ((At '<set-body>@((string)context.Variables') -lt (At '<authentication-managed-identity')) 'the body is rewritten before it is sent'
 Check ($text.Contains('context.Request.Headers.GetValueOrDefault(&quot;X-Forwarded-For&quot;, context.Request.IpAddress)')) 'the metric dimension has the text the v2 rewrite replaces with the client address'
+Check ($x.policies.backend.retry.count -eq '2') 'two retries after the first call, three calls in all'
 Check ($x.SelectNodes('//emit-metric').Count -eq 2) 'a request count and a latency metric, no token metric'
 
 "failures: $bad"

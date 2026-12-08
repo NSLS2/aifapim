@@ -228,7 +228,7 @@ type managedApiModel = {
   routes: { name: string, image: string }[]
 }
 
-@description('The managed models the gateway serves on /managed/v1/{name}/{route}. Needs managedWorkspace: the API is deployed with it, and a model that is not listed answers 404. Everything the gateway calls is listed here, because the host never comes from the request.')
+@description('The managed models the gateway serves on /managed/v1/{name}/{route}. The API is always deployed; a model that is not listed answers 404, so an empty list switches every model off. Calls need managedWorkspace (the private endpoint). Everything the gateway calls is listed here, because the host never comes from the request.')
 param managedApiModels managedApiModel[] = []
 
 @description('Managed model catalog JSON array (id/name/provider/task/routes/residency/instance/notes/example per model). Populated in the bicepparam file via loadTextContent(\'./managed-catalog.json\'). Baked into the GET /catalog/managed return-response policy at deploy time.')
@@ -897,9 +897,10 @@ module api 'modules/api.bicep' = {
   }
 }
 
-// The managed models API, in every product that holds the inference APIs. Deployed with the
-// workspace private endpoint: without it nothing can be reached.
-module managedApi 'modules/managed-api.bicep' = if (!empty(managedWorkspace)) {
+// The managed models API, in every product that holds the inference APIs. Always deployed, so
+// that an empty managedApiModels writes an empty model table (every name answers 404) and
+// switches the models off; a module that was skipped would leave the old table in place.
+module managedApi 'modules/managed-api.bicep' = {
   name: 'managed-api'
   params: {
     apimName: apiManagementServiceName

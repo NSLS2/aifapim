@@ -207,11 +207,13 @@ Fetch the keys with
   - `managed-models-api` — path `managed/v1`, `POST /{name}/{route}`, **v2
     only** (`modules/managed-api.bicep`, written after `api.bicep`; Classic has
     none and its `/catalog/managed` is `[]`). It serves the models of
-    `aifapim-managed.bicep`. It is deployed when `managedWorkspace` is set;
-    `managedApiModels` (`{ name, host, deployment?, requestsPerMinute, routes:
-    [{ name, image }] }`) lists what it calls, and
-    `apim_policies/Managed_Policy.xml` gets the list as a JSON object in a C#
-    verbatim string (`__MANAGED_MODELS__`, double quotes doubled, then
+    `aifapim-managed.bicep`. It is always deployed, so an empty
+    `managedApiModels` writes an empty table and every name answers 404 (a
+    skipped module would leave the old table in place); calls need
+    `managedWorkspace`, the private endpoint; `managedApiModels` (`{ name, host,
+    deployment?, requestsPerMinute, routes: [{ name, image }] }`) lists what it
+    calls, and `apim_policies/Managed_Policy.xml` gets the list as a JSON object
+    in a C# verbatim string (`__MANAGED_MODELS__`, double quotes doubled, then
     XML-escaped). Nothing from the request chooses the host: the name and the
     route in the URL must be listed, the route is one path segment and is
     rewritten into the backend path (`rewrite-uri /{route}`, no query string)
@@ -235,9 +237,10 @@ Fetch the keys with
     quota tier fragment (a blocked key is refused) and the usage trace, and
     emits `Managed Request Count` and `Managed Request Latency` (no tokens). It
     does **not** use the request body log: that log is write-once and these
-    bodies are images. Retries only 429 and 503. The API is in the user product
-    and the service products. Check the expressions with `pwsh -NoProfile -File
-    tests/policy/managed-policy-test.ps1` (78 checks; fake context, so APIM's
+    bodies are images. Retries (two, so three calls in all) only 429 and 503.
+    The API is in the user product and the service products. Check the
+    expressions with `pwsh -NoProfile -File
+    tests/policy/managed-policy-test.ps1` (79 checks; fake context, so APIM's
     allowed-types list is not checked). `GET /catalog/managed` (operation
     `getManagedCatalog`, baked in from `managed-catalog.json` in
     `aifapim-config` through `managedCatalogJson`) lists the models, their
