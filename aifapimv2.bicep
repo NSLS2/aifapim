@@ -211,6 +211,9 @@ param wafInspectRequestBody bool = false
 ])
 param publicNetworkAccess string
 
+@description('The Azure Machine Learning workspace of the managed compute models (aifapim-managed.bicep), { name, resourceGroup }. When set, the gateway gets a private endpoint to it in this network, with its own private DNS zones. Empty: none.')
+param managedWorkspace object = {}
+
 @description('Model deployments of each region, as in the Classic settings: the first list is the secondary region (eastus), the second the primary (eastus2). Only the names are used: they decide which models fail over, and which start on the secondary.')
 param modelDeployments array
 
@@ -493,6 +496,35 @@ module foundryEndpoints 'modules/foundry-private-endpoint.bicep' = [for (account
     tags: tags
   }
 }]
+
+// The managed models workspace (aifapim-managed.bicep): one private endpoint, registered in the two
+// zones of Azure Machine Learning. Its online endpoints resolve through the wildcard record
+// the workspace endpoint adds to privatelink.api.azureml.ms.
+var mlPrivateDnsZoneNames = [
+  'privatelink.api.azureml.ms'
+  'privatelink.notebooks.azure.net'
+]
+
+module mlPrivateDnsZones 'modules/private-dns-zone.bicep' = [for zoneName in mlPrivateDnsZoneNames: if (!empty(managedWorkspace)) {
+  name: replace(zoneName, '.', '-')
+  params: {
+    zoneName: zoneName
+    vnetId: vnet.id
+    tags: tags
+  }
+}]
+
+module managedWorkspaceEndpoint 'modules/ml-workspace-private-endpoint.bicep' = if (!empty(managedWorkspace)) {
+  name: 'managed-workspace-pe'
+  params: {
+    location: location
+    workspaceName: managedWorkspace.name
+    workspaceResourceGroup: managedWorkspace.resourceGroup
+    subnetId: privateEndpointSubnetId
+    privateDnsZoneIds: [for z in range(0, length(mlPrivateDnsZoneNames)): mlPrivateDnsZones[z]!.outputs.zoneId]
+    tags: tags
+  }
+}
 
 // Primary backend: the second account (eastus2). The retry and failover policies fall back to
 // the first (eastus) on errors.

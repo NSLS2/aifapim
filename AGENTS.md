@@ -851,6 +851,7 @@ aifapim.bicep                           # Orchestrator — start reading here
 aifapim.example.bicepparam              # Parameter template — copy to aifapim-<env>.bicepparam and customize
 aifapimv2-network.bicep                 # v2 gateway stacks: virtual network (plan: APIM_V2_MIGRATION.md)
 aifapimv2.bicep                         # v2 gateway stacks: Standard v2 gateway in front of the existing Foundry accounts
+aifapim-managed.bicep                   # Managed compute models: ML workspace with a managed network (internet outbound, private inbound), one online endpoint per registry model, score role for the v2 gateway
 model-catalog.example.json              # Example GET /catalog body loaded by the example parameter file
 llm-token-usage-workbook.example.bicep  # Reference snapshot only — NOT deployed (canonical in aifapim-config)
 modules/
@@ -868,6 +869,8 @@ modules/
   keyvault-role.bicep           # Key Vault RBAC for the APIM system-assigned identity
   llm-latency-alerts.bicep      # Scheduled-query latency alerts on ApiManagementGatewayLogs
   log-analytics-workspace.bicep # Log Analytics workspace
+  managed-endpoint.bicep        # Managed online endpoint and deployment of one registry model (aifapim-managed.bicep)
+  ml-workspace-private-endpoint.bicep # Private endpoint and DNS zone group for the managed models workspace (aifapimv2.bicep managedWorkspace)
   network.bicep                 # APIM subnet (added to regions[0] vnet)
   private-dns-zone.bicep        # Private DNS zone (AI Foundry endpoints, Event Hub, request log storage)
   request-log.bicep             # Request body log wrapper (optional; requestBodyLogging)
