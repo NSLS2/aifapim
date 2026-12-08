@@ -33,6 +33,14 @@ CLI, and fails when a rule fails. It expands the stack through
 
 ## Deployment commands
 
+**The Classic stacks (`aifapim.bicep`: `aifapim.bicepparam`,
+`aifapim-dev.bicepparam`) are not deployed again** (`ba048dd`, 2026-12-04):
+Classic is being removed, and only `aifapimv2.bicep` is kept current. The
+policy files are shared and have moved on: the three LLM policies read
+`quotaDay` and `quotaMonth`, which only the quota tier fragment sets, and only
+`aifapimv2.bicep` inserts it. A Classic deployment would install policies whose
+token quota reads a variable that is never set. Deploy the v2 stacks only.
+
 ### Full stack (AI Foundry + APIM)
 
 Real `*.bicepparam` files are gitignored; copy `aifapim.example.bicepparam` to
