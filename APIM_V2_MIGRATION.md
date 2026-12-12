@@ -298,8 +298,10 @@ code, SQL or a shell command looks like an attack to the managed rules.
 **Accepted risks.** A valid key works from anywhere on prod from deploy day, with
 the key, the WAF and the product locks as the controls. A key revoked on Classic
 stays valid on v2 until the next `copy-keys-to-v2.py` run, so the weekly
-run needs `--apply --prune`. The rules of Hermes' current WAF (sigsci) are not
-carried over. Answers have no write-once copy (see the follow-up page).
+run needs `--apply --prune`. Since 12 December 2026 keys are issued on v2
+(Phase 5), so a key is revoked on v2 itself and the copy is no longer run.
+The rules of Hermes' current WAF (sigsci) are not carried over. Answers have
+no write-once copy (see the follow-up page).
 
 ### OWASP Top 10 for LLM applications (2025)
 
@@ -594,8 +596,17 @@ To do:
 
 ### Phase 5: move users
 
-- [ ] Keys, host name announcement, Slack key workflow, OpenCode configuration,
-  documentation, Hermes origin
+- [x] Slack key workflow: issues keys on the v2 gateways only, with
+  `https://aigw.nsls2.bnl.gov` (dev `aigw-dev`) as the base URL it shows
+  (`host_vars/oddjob.nsls2.bnl.gov` in ansible, 12 December 2026). v2 is the
+  source of keys from then on: a key issued afterwards does not work on Classic
+  or on `aifapim` until that name is cut over
+- [x] Keys: a last `copy-keys-to-v2.py --env prod --apply` (no `--prune`)
+  just before the workflow moved, then the script is retired: afterwards
+  `--prune` would delete keys issued on v2, and `--apply` would put back the
+  Classic value of a key regenerated on v2
+- [ ] Host name announcement, OpenCode configuration, documentation, Hermes
+  origin
 
 ### Phase 6: remove Classic
 
@@ -612,6 +623,13 @@ would fail TLS validation. So before users move (phase 5), Classic gets the v2
 host name as a second custom domain with the same Key Vault certificate (Classic
 Developer allows several, and keeps its existing host name), tested in dev.
 Without that, a rollback means every client changes its host name back.
+
+Since 12 December 2026 keys are issued on v2 (phase 5), so Classic's keys
+fall behind: a key issued or regenerated on v2 is missing or old there, and a
+key revoked only on v2 still works there. Before routing users back, copy the
+current subscriptions, key values and states from v2 to Classic (no tool does
+this yet: `copy-keys-to-v2.py` copies the other way) and point the Slack key
+workflow (`host_vars/oddjob.nsls2.bnl.gov` in ansible) back at Classic.
 
 ## Hardening checklist
 
