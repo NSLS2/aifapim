@@ -298,8 +298,10 @@ code, SQL or a shell command looks like an attack to the managed rules.
 **Accepted risks.** A valid key works from anywhere on prod from deploy day, with
 the key, the WAF and the product locks as the controls. A key revoked on Classic
 stays valid on v2 until the next `copy-keys-to-v2.py` run, so the weekly
-run needs `--apply --prune`. The rules of Hermes' current WAF (sigsci) are not
-carried over. Answers have no write-once copy (see the follow-up page).
+run needs `--apply --prune`. Since 12 December 2026 keys are issued on v2
+(Phase 5), so a key is revoked on v2 itself and the copy is no longer run.
+The rules of Hermes' current WAF (sigsci) are not carried over. Answers have
+no write-once copy (see the follow-up page).
 
 ### OWASP Top 10 for LLM applications (2025)
 
@@ -594,8 +596,17 @@ To do:
 
 ### Phase 5: move users
 
-- [ ] Keys, host name announcement, Slack key workflow, OpenCode configuration,
-  documentation, Hermes origin
+- [x] Slack key workflow: issues keys on the v2 gateways only, with
+  `https://aigw.nsls2.bnl.gov` (dev `aigw-dev`) as the base URL it shows
+  (`host_vars/oddjob.nsls2.bnl.gov` in ansible, 12 December 2026). v2 is the
+  source of keys from then on: a key issued afterwards does not work on Classic
+  or on `aifapim` until that name is cut over
+- [x] Keys: a last `copy-keys-to-v2.py --env prod --apply` (no `--prune`)
+  just before the workflow moved, then the script is retired: afterwards
+  `--prune` would delete keys issued on v2, and `--apply` would put back the
+  Classic value of a key regenerated on v2
+- [ ] Host name announcement, OpenCode configuration, documentation, Hermes
+  origin
 
 ### Phase 6: remove Classic
 
