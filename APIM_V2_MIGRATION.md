@@ -624,6 +624,13 @@ host name as a second custom domain with the same Key Vault certificate (Classic
 Developer allows several, and keeps its existing host name), tested in dev.
 Without that, a rollback means every client changes its host name back.
 
+Since 12 December 2026 keys are issued on v2 (phase 5), so Classic's keys
+fall behind: a key issued or regenerated on v2 is missing or old there, and a
+key revoked only on v2 still works there. Before routing users back, copy the
+current subscriptions, key values and states from v2 to Classic (no tool does
+this yet: `copy-keys-to-v2.py` copies the other way) and point the Slack key
+workflow (`host_vars/oddjob.nsls2.bnl.gov` in ansible) back at Classic.
+
 ## Hardening checklist
 
 From Microsoft's "Secure your Azure API Management deployment" and the
