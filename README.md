@@ -467,6 +467,7 @@ apim_policies/
   Anthropic_Policy-Managed_Identity_with_Retry_MultiRegion.xml  # Anthropic multi-region with failover
   BlackForestLabs_Policy-Managed_Identity_with_Retry_MultiRegion.xml  # FLUX.2-pro provider route with failover
   MAI_Image_Policy-Managed_Identity_with_Retry.xml  # MAI image routes, one backend
+  Managed_Policy.xml                                             # Managed compute models (v2 only): model table, base64-only image checks, no request body log
   Catalog_Policy.xml                                             # Static return-response; no backend
 api_definitions/
   AzureOpenAI_inference_2024-10-21.yaml  # AOAI data-plane inference spec; vendored from azure-rest-api-specs
@@ -474,6 +475,7 @@ api_definitions/
   AzureAnthropic_OpenAPI.json            # Anthropic OpenAPI spec imported into APIM
   BlackForestLabs_OpenAPI.json           # FLUX.2-pro (Black Forest Labs route) OpenAPI spec
   MAI_Image_OpenAPI.json                 # MAI image OpenAPI spec
+  Managed_OpenAPI.json                   # POST /managed/v1/{name}/{route} (v2 only)
   Catalog_OpenAPI.json                   # GET /catalog/chat (and deprecated /catalog), /catalog/images, /catalog/embeddings and /catalog/transcriptions static model lists
 examples/
   test-apim.py                  # Smoke-test against APIM using a subscription key

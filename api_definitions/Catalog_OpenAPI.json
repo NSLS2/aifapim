@@ -333,6 +333,112 @@
         }
       }
     },
+    "/managed": {
+      "get": {
+        "operationId": "getManagedCatalog",
+        "summary": "List the models on managed compute with their routes and an example call each",
+        "description": "Managed models are not in GET /catalog: they are not chat models. Each entry says which routes the model has under /managed/v1/{id}/ and gives one example request. Images are sent in the body as base64 or a data:image/...;base64 URI; URLs are refused.",
+        "responses": {
+          "200": {
+            "description": "Array of managed model entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "provider",
+                      "task",
+                      "routes",
+                      "residency",
+                      "instance",
+                      "example"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "The {name} of the route: /managed/v1/{id}/{route}"
+                      },
+                      "name": {
+                        "type": "string",
+                        "description": "Human-readable display name"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "task": {
+                        "type": "string",
+                        "description": "What the model does, for example mask-generation"
+                      },
+                      "routes": {
+                        "type": "array",
+                        "description": "The routes of the model. Each is POST with a JSON body.",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "name",
+                            "path",
+                            "image"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "type": "string",
+                              "description": "The full gateway path"
+                            },
+                            "image": {
+                              "type": "string",
+                              "description": "Dotted path of the image field in the JSON body"
+                            },
+                            "description": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "residency": {
+                        "type": "string",
+                        "description": "Where the model runs and where the image is processed"
+                      },
+                      "instance": {
+                        "type": "string",
+                        "description": "The VM size the model runs on"
+                      },
+                      "notes": {
+                        "type": "string"
+                      },
+                      "example": {
+                        "type": "object",
+                        "description": "One request that works: the route name and the JSON body, with the image as the placeholder BASE64_IMAGE",
+                        "properties": {
+                          "route": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid subscription key"
+          },
+          "403": {
+            "description": "Client IP not in allow-list"
+          }
+        }
+      }
+    },
     "/routers": {
       "get": {
         "operationId": "getRouterCatalog",
