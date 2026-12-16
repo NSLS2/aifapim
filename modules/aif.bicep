@@ -10,6 +10,13 @@ param tags object = {}
 @description('Subnet resource ID where a private endpoint will be created. Leave empty to skip private endpoint creation.')
 param subnetId string = ''
 
+@description('Public network access of the account. Disabled by default: reach it through private endpoints, here (subnetId) or made elsewhere.')
+@allowed([
+  'Enabled'
+  'Disabled'
+])
+param publicNetworkAccess string = 'Disabled'
+
 @description('Private DNS zone resource IDs to register the private endpoint into. Required when subnetId is provided. AI Services accounts need three zones: privatelink.openai.azure.com, privatelink.cognitiveservices.azure.com, privatelink.services.ai.azure.com.')
 param privateDnsZoneIds array = []
 
@@ -59,7 +66,7 @@ resource aif 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
   }
   properties: {
     customSubDomainName: 'aif-${regionLabel}-${uniqueSuffix}'
-    publicNetworkAccess: createPrivateEndpoint ? 'Disabled' : 'Enabled'
+    publicNetworkAccess: publicNetworkAccess
     networkAcls: {
       defaultAction: 'Deny'
       bypass: 'AzureServices'

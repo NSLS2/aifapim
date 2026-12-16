@@ -41,6 +41,14 @@ policy files are shared and have moved on: the three LLM policies read
 `aifapimv2.bicep` inserts it. A Classic deployment would install policies whose
 token quota reads a variable that is never set. Deploy the v2 stacks only.
 
+**The AI Foundry accounts and their model deployments are deployed with
+`foundry.bicep`** (`foundry.bicepparam`, `foundry-dev.bicepparam` in
+aifapim-config), over the resource groups of the retired Classic stacks. It
+names the accounts with the same `uniqueString` as `aifapim.bicep`, so it keeps
+the existing accounts; it makes no network and no private endpoint (the v2
+gateway makes its own), and `modules/aif.bicep` keeps public network access
+Disabled unless told otherwise.
+
 ### Full stack (AI Foundry + APIM)
 
 Real `*.bicepparam` files are gitignored; copy `aifapim.example.bicepparam` to
@@ -847,7 +855,8 @@ Fetch the keys with
 ## Module layout
 
 ```text
-aifapim.bicep                           # Orchestrator — start reading here
+aifapim.bicep                           # Classic orchestrator (retired, not deployed again)
+foundry.bicep                           # AI Foundry accounts and model deployments, no gateway and no network
 aifapim.example.bicepparam              # Parameter template — copy to aifapim-<env>.bicepparam and customize
 aifapimv2-network.bicep                 # v2 gateway stacks: virtual network (plan: APIM_V2_MIGRATION.md)
 aifapimv2.bicep                         # v2 gateway stacks: Standard v2 gateway in front of the existing Foundry accounts
@@ -855,7 +864,7 @@ aifapim-managed.bicep                   # Managed compute models: ML workspace w
 model-catalog.example.json              # Example GET /catalog body loaded by the example parameter file
 llm-token-usage-workbook.example.bicep  # Reference snapshot only — NOT deployed (canonical in aifapim-config)
 modules/
-  aif.bicep                     # AI Foundry account + private endpoint
+  aif.bicep                     # AI Foundry account, optional private endpoint, model deployments, diagnostics
   aif-deployments.bicep         # Model deployments (sub-module; avoids race on account provisioning)
   api-management-private.bicep  # APIM instance, custom domains, CA certs
   api-management-v2.bicep       # APIM Standard v2 instance (aifapimv2.bicep): outbound integration subnet, custom domain
