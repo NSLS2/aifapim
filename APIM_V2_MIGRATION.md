@@ -580,8 +580,10 @@ To do:
 - [x] Grafana: Dev v2 in the Environment variable and a v2 edge row (Front Door,
   WAF, gateway CPU and memory, `Agent Client`, Classic against v2); every
   workspace query run against the dev v2 workspace. Roles for the Grafana
-  app: a Log Analytics Data Reader limited to the five tables the dashboard
-  reads (`modules/workspace-table-reader.bicep`, no unconditioned Reader) and
+  app: a Log Analytics Data Reader limited to the six tables the dashboards
+  read (`modules/workspace-table-reader.bicep`, no unconditioned Reader; the
+  sixth, `AppTraces`, was added on 2026-12-17 because My AI gateway usage takes
+  its tier and limits from the usage trace and showed `default` without it) and
   Monitoring Reader on each gateway, both stacks. Still to do: import, the
   memory panel (a metrics query not tried in Grafana yet), and Prod v2 in the
   Environment variable

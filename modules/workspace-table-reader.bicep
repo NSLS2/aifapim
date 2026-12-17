@@ -4,10 +4,11 @@ param workspaceName string
 @description('Object id of the principal that reads the tables (the Grafana app).')
 param principalId string
 
-@description('Tables the principal may read: what the Grafana dashboard queries. The prompts and answers table, ApiManagementGatewayLlmLog, is not in it.')
+@description('Tables the principal may read: what the Grafana dashboards query. AppTraces is the gateway usage trace (caller, model, tool, quota tier), which My AI gateway usage reads for the tier and limits; it holds no address or prompt. The prompts and answers table, ApiManagementGatewayLlmLog, is not in it.')
 param tableNames array = [
   'ApiManagementGatewayLogs'
   'AppMetrics'
+  'AppTraces'
   'AzureDiagnostics'
   'AzureMetrics'
   'LlmModelCost_CL'
