@@ -33,6 +33,12 @@ param actionGroupId string
 @description('Python version of the function app.')
 param pythonVersion string = '3.13'
 
+@description('The tiers whose lists the sync writes (named values aifapim-tier-<tier>), the same as in quota-tiers.json. The lists must exist: quota-tier.py init creates them. The blocked and restricted lists are not here on purpose.')
+param syncedTiers array = [
+  'heavy'
+  'premium'
+]
+
 var azureRoles = loadJsonContent('../azure_roles.json')
 var identityName = 'id-quota-sync-${uniqueSuffix}'
 var functionAppName = 'func-quotasync-${uniqueSuffix}'
@@ -53,19 +59,39 @@ resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing
   name: applicationInsightsName
 }
 
-// Role names are unique in the tenant and group names only in a subscription, so the name carries
-// the suffix of the group and subscription as well. No listValue/action, so it cannot read a secret value,
-// but it can write every named value of the gateway: the sync's code, not this role, limits it to the lists.
-resource tierListsRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+// Role names are unique in the tenant and group names only in a subscription, so the names carry
+// the suffix of the group and subscription as well. Neither role has listValue/action, so neither
+// reads a secret value. The reader is on the whole gateway because the sync reads all four lists
+// (blocked and restricted too, to know who is on them); it writes only the lists of syncedTiers, so a
+// compromised function cannot unblock a caller or lift a restriction.
+resource tierListsReader 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   name: guid(resourceGroup().id, 'AIFAPIM Quota Tier Lists')
   properties: {
-    roleName: 'AIFAPIM Quota Tier Lists (${resourceGroup().name}, ${uniqueSuffix})'
-    description: 'Read and write the named values of an API Management gateway (the quota tier lists), and nothing else.'
+    roleName: 'AIFAPIM Quota Tier Lists Reader (${resourceGroup().name}, ${uniqueSuffix})'
+    description: 'Read the named values of an API Management gateway (the quota tier lists), and nothing else.'
     type: 'CustomRole'
     permissions: [
       {
         actions: [
           'Microsoft.ApiManagement/service/namedValues/read'
+        ]
+      }
+    ]
+    assignableScopes: [
+      resourceGroup().id
+    ]
+  }
+}
+
+resource tierListsWriter 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'AIFAPIM Quota Tier Lists Writer')
+  properties: {
+    roleName: 'AIFAPIM Quota Tier Lists Writer (${resourceGroup().name}, ${uniqueSuffix})'
+    description: 'Write a named value of an API Management gateway (a quota tier list), and nothing else. Assign it on the named values, not on the gateway.'
+    type: 'CustomRole'
+    permissions: [
+      {
+        actions: [
           'Microsoft.ApiManagement/service/namedValues/write'
         ]
       }
@@ -76,16 +102,32 @@ resource tierListsRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
   }
 }
 
-resource namedValuesAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource namedValuesRead 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: apim
-  name: guid(apim.id, identity.id, tierListsRole.id)
+  name: guid(apim.id, identity.id, tierListsReader.id)
   properties: {
-    roleDefinitionId: tierListsRole.id
+    roleDefinitionId: tierListsReader.id
     principalId: identity.properties.principalId
     principalType: 'ServicePrincipal'
-    description: 'Write the quota tier lists'
+    description: 'Read the quota tier lists'
   }
 }
+
+resource tierLists 'Microsoft.ApiManagement/service/namedValues@2024-05-01' existing = [for tier in syncedTiers: {
+  parent: apim
+  name: 'aifapim-tier-${tier}'
+}]
+
+resource tierListsWrite 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (tier, i) in syncedTiers: {
+  scope: tierLists[i]
+  name: guid(tierLists[i].id, identity.id, tierListsWriter.id)
+  properties: {
+    roleDefinitionId: tierListsWriter.id
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    description: 'Write the ${tier} quota tier list'
+  }
+}]
 
 // Host storage: function host files, the deployment package and the timer's lock.
 resource hostStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {

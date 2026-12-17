@@ -699,18 +699,22 @@ Fetch the keys with
     `id-quota-sync-<unique>`, which the module adopts by name (it was made first
     so that a tenant admin could grant it the Graph role
     `GroupMember.ReadBasic.All`, which Bicep cannot do), and makes the heavy and
-    premium lists equal to the Entra groups. The module adds a custom role that
-    reads and writes named values only (no `listValue`, so it cannot read a
-    secret value, but it can write every named value of the gateway: the code
-    limits it to the lists), assigned on the gateway; the function's host
-    storage, reached over the public endpoint with shared keys off because the
-    function has no virtual network integration (the request-log subnet has no
-    route to Graph or ARM, and BNL policy denies public IP addresses); and an
-    alert to the gateway's action group when no run has succeeded in an hour.
-    One instance at most, so two syncs never overlap. A redeployment never
-    writes the lists themselves. Publish the code after the deployment, and
-    pause the timer before a sync by hand: `aifapim-config` `AGENTS.md`, "Quota
-    tiers".
+    premium lists equal to the Entra groups. The module adds two custom roles
+    with no `listValue`, so neither reads a secret value: a reader on the
+    gateway (the sync reads all four lists) and a writer assigned only on the
+    named values of `syncedTiers` (heavy and premium), so the function cannot
+    write the blocked or restricted list. Add a tier to `syncedTiers` and to
+    `quota-tiers.json` together. It also adds the function's host storage,
+    reached over the public endpoint with shared keys off because the function
+    has no virtual network integration (the request-log subnet has no route to
+    Graph or ARM, and BNL policy denies public IP addresses), and an alert to
+    the gateway's action group when no run has succeeded in an hour. One
+    instance at most, so two syncs never overlap. A redeployment never writes
+    the lists themselves. `quotaSync = false` only stops the template creating
+    the function: a deployment never deletes it, so stop a running sync with
+    `AzureWebJobs.quota_sync.Disabled=true` on the function app, or delete the
+    app. Publish the code after the deployment, and pause the timer before a
+    sync by hand: `aifapim-config` `AGENTS.md`, "Quota tiers".
   - **Image requests are limited per caller** (`imageRequestsPerMinute`,
     default 10 per minute), because the token limit does not cover them. The
     AOAI (paths with `/images/`), v1 (same), Black Forest Labs and MAI policies
