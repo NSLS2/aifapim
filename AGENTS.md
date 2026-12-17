@@ -607,8 +607,10 @@ Fetch the keys with
   model name to another deployment, `{ requested: deployment }`, so a model
   can be retired before every client has stopped naming it. The block
   replaces `<!-- __MODEL_ALIASES__ -->` after the request body log and before
-  `claude-auto`. Only the request body's `model` changes, and failover is
-  decided by the target (`aliasModel`): `requestModel`
+  `claude-auto`. Only the request body changes: its `model`, and
+  `temperature`, `top_p` and `top_k` are removed, because the 5.x Claude
+  models answer them with HTTP 400. Failover is decided by the target
+  (`aliasModel`): `requestModel`
   keeps the requested name, so the log, the usage trace and the token metrics
   show who still asks for the old one. Remove an entry when nobody does.
 - **Image models** (Black Forest Labs FLUX, format `'Black Forest Labs'`)
