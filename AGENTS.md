@@ -603,6 +603,16 @@ Fetch the keys with
   turns loses the prompt cache. Not verified until the first dev run: that
   the expressions compile on the gateway (there is no local APIM), that
   Claude Code accepts the model name, and the classifier's latency.
+- **`modelAliases`** (v2 only) sends requests of the Anthropic API for one
+  model name to another deployment, `{ requested: deployment }`, so a model
+  can be retired before every client has stopped naming it. The block
+  replaces `<!-- __MODEL_ALIASES__ -->` after the request body log and before
+  `claude-auto`. Only the request body changes: its `model`, and
+  `temperature`, `top_p` and `top_k` are removed, because the 5.x Claude
+  models answer them with HTTP 400. Failover is decided by the target
+  (`aliasModel`): `requestModel`
+  keeps the requested name, so the log, the usage trace and the token metrics
+  show who still asks for the old one. Remove an entry when nobody does.
 - **Image models** (Black Forest Labs FLUX, format `'Black Forest Labs'`)
   are deployed as `DataZoneStandard` so processing stays in the US data zone.
   `FLUX.2-pro` and `FLUX.1-Kontext-pro` create and edit images; `FLUX-1.1-pro`
