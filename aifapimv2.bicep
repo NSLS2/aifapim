@@ -253,6 +253,8 @@ param requestLogColdAfterDays int = 7
 @minValue(2)
 param requestLogArchiveAfterDays int = 90
 
+@description('Keep the quota tier lists equal to the Entra groups with a timer function (modules/quota-sync.bicep). The identity id-quota-sync-<unique> must already hold the Graph role GroupMember.ReadBasic.All. The code is published afterwards with quota-sync-function/publish.sh in aifapim-config. False only stops this template creating it: a deployment never deletes the function, so to stop a running sync set AzureWebJobs.quota_sync.Disabled=true on the function app, or delete the app.')
+param quotaSync bool = false
 
 // Client address. Behind Front Door the gateway's connecting address is an internal one, so the
 // policies read the address Front Door saw, X-Azure-SocketIP. Front Door overwrites that header when
@@ -936,6 +938,24 @@ module requestLog 'modules/request-log.bicep' = if (requestBodyLogging) {
   }
 }
 
+// Timer function that keeps the quota tier lists equal to the Entra groups (modules/quota-sync.bicep).
+module quotaSyncFunction 'modules/quota-sync.bicep' = if (quotaSync) {
+  name: 'quota-sync'
+  params: {
+    uniqueSuffix: unique
+    location: location
+    tags: tags
+    apimName: apiManagementServiceName
+    applicationInsightsName: applicationInsightsName
+    applicationInsightsConnectionString: applicationInsights.outputs.connectionString
+    workspaceResourceId: logAnalyticsWorkspace.outputs.id
+    actionGroupId: applicationInsights.outputs.actionGroupId
+  }
+  dependsOn: [
+    apiManagement
+  ]
+}
+
 resource protect 'Microsoft.Authorization/locks@2020-05-01' = if (lockResourceGroup) {
   name: 'protect-${resourceGroup().name}'
   properties: {
@@ -951,3 +971,4 @@ output requestLogFunctionApp string = requestBodyLogging ? requestLog!.outputs.f
 output requestLogStorageAccount string = requestBodyLogging ? requestLog!.outputs.dataStorageAccountName : ''
 output requestLogContainer string = requestBodyLogging ? requestLog!.outputs.containerName : ''
 output requestLogWorkspace string = requestBodyLogging ? requestLog!.outputs.workspaceName : ''
+output quotaSyncFunctionApp string = quotaSync ? quotaSyncFunction!.outputs.functionAppName : ''

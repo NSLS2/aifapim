@@ -651,6 +651,9 @@ when empty. They are named values read when a request runs, so changing one
 needs no deployment. Bicep does not create them (a deployment would reset
 them): `quota-tier.py` in `aifapim-config` does (`init` first, then `add`,
 `remove`, `block` and `unblock`).
+With `quotaSync` on (`modules/quota-sync.bicep`), a timer function makes the
+heavy and premium lists equal to Entra groups every 10 minutes, so `add` and
+`remove` on those two lists are overwritten: change the groups instead.
 
 When a quota is used up the gateway answers **403** with a message that names
 the tier and its limits and when they reset (00:00 UTC, which is 19:00 EST, and
