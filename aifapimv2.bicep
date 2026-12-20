@@ -85,7 +85,7 @@ param tokenQuotaTiers {
   heavy: quotaLimits
   premium: quotaLimits
   beamline: quotaLimits
-  agent: quotaLimits
+  agent: quotaLimits?
   service: quotaLimits
   default: quotaLimits
 } = {
@@ -327,8 +327,10 @@ var requestLogXml = requestBodyLogging ? replace(replace(loadTextContent('apim_p
 var usageTraceXml = usageTrace ? loadTextContent('apim_policies/UsageTrace_Fragment.xml') : ''
 var inboundLogXml = '${usageTraceXml}${requestLogXml}'
 var quotaTierMarker = '<!-- __QUOTA_TIER__ -->'
-var quotaDayCases = join(map(items(tokenQuotaTiers), t => 'if (tier == &quot;${t.key}&quot;) { return ${t.value.dayMillions}000000L; }'), '\n    ')
-var quotaMonthCases = join(map(items(tokenQuotaTiers), t => 'if (tier == &quot;${t.key}&quot;) { return ${t.value.monthMillions}000000L; }'), '\n    ')
+// agent is optional so that a parameter file written before it still deploys; it then gets the default.
+var quotaTiersResolved = union({ agent: { dayMillions: 100, monthMillions: 1000 } }, tokenQuotaTiers)
+var quotaDayCases = join(map(items(quotaTiersResolved), t => 'if (tier == &quot;${t.key}&quot;) { return ${t.value.dayMillions}000000L; }'), '\n    ')
+var quotaMonthCases = join(map(items(quotaTiersResolved), t => 'if (tier == &quot;${t.key}&quot;) { return ${t.value.monthMillions}000000L; }'), '\n    ')
 var quotaTiersXml = replace(replace(replace(loadTextContent('apim_policies/QuotaTiers_Fragment.xml'), '__QUOTA_DAY_CASES__', quotaDayCases), '__QUOTA_MONTH_CASES__', quotaMonthCases), '__USAGE_TRACE__', usageTraceXml)
 var openApiXml = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/AOAI_Policy-Managed_Identity_with_Retry_MultiRegion.xml')), '__BACKEND_TIMEOUT__', string(backendTimeoutSeconds)), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__METRIC_NAMESPACE__', apimProductName), '__SECONDARY_MODELS__', secondaryModelList), requestLogMarker, inboundLogXml), '__IMAGE_REQUESTS_PER_MINUTE__', string(imageRequestsPerMinute)), '__AUDIO_REQUESTS_PER_MINUTE__', string(audioRequestsPerMinute)), '__SECONDARY_ONLY_MODELS__', secondaryOnlyModelList), quotaTierMarker, quotaTiersXml), '__ASSISTANT_CLIENT_ID__', assistantClientId)
 
