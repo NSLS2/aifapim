@@ -1,7 +1,8 @@
 <!-- Quota tier of the caller, from usageId (the Entra object id of a person, key or token, or the name
      of a service key). The first match wins: blocked, restricted, heavy and premium are lists (named
-     values, lower-case ids separated by commas, or a dash when empty); then a key named svc-beamline-
-     is beamline, any other svc- key is service, everyone else is default. A blocked caller gets 403 on
+     values, lower-case ids separated by commas, or a dash when empty); then an app-only token
+     (callerType app, set by the open product) is agent, a key named svc-beamline- is beamline, any
+     other svc- key is service, everyone else is default. A blocked caller gets 403 on
      every route, after the usage record is written (when usageTrace is on), so a blocked keyless caller
      is attributable. The LLM policies read quotaDay and quotaMonth in their token-limit elements. The
      lists are changed without a deployment and are not made by Bicep (a deployment would reset them):
@@ -15,6 +16,7 @@
     if ((&quot;,{{aifapim-tier-restricted}},&quot;).ToLowerInvariant().Contains(key)) { return &quot;restricted&quot;; }
     if ((&quot;,{{aifapim-tier-heavy}},&quot;).ToLowerInvariant().Contains(key)) { return &quot;heavy&quot;; }
     if ((&quot;,{{aifapim-tier-premium}},&quot;).ToLowerInvariant().Contains(key)) { return &quot;premium&quot;; }
+    if (context.Subscription == null &amp;&amp; (string)context.Variables.GetValueOrDefault(&quot;callerType&quot;, &quot;&quot;) == &quot;app&quot;) { return &quot;agent&quot;; }
     if (id.StartsWith(&quot;svc-beamline-&quot;)) { return &quot;beamline&quot;; }
     if (id.StartsWith(&quot;svc-&quot;)) { return &quot;service&quot;; }
     return &quot;default&quot;;

@@ -9,6 +9,8 @@ models-used:
   - claude-opus-5-5
   - claude-sonnet-5-5
   - gpt-6.1-sol
+  - gpt-6-astra
+  - claude-fable-5-2
 providers:
   - Anthropic
   - OpenAI
@@ -21,7 +23,7 @@ scope:
     *.biceparam), APIM policy XML (apim_policies/), API definitions
     (api_definitions/), and example scripts (examples/) — all with
     human review and validation.
-last-updated: 2026-10-29
+last-updated: 2026-12-20
 ---
 
 # AI Disclosure

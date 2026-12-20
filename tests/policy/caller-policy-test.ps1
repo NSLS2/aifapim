@@ -132,16 +132,32 @@ foreach ($file in Get-ChildItem -Path $specDir -Filter '*.yaml') {
 }
 
 [xml]$open = Get-Content -Raw (Join-Path $PolicyDir 'Product_EntraOpen_Policy.xml')
+$comments = [regex]::Matches((Get-Content -Raw (Join-Path $PolicyDir 'Product_EntraOpen_Policy.xml')), '<!--[\s\S]*?-->') | ForEach-Object { $_.Value }
+Check (-not (($comments -join "`n") -match '__[A-Z_]+__')) 'open product policy: no placeholder in a comment (aifapim.bicep replaces every occurrence)'
 $validators = $open.SelectNodes('//validate-azure-ad-token')
-Check ($validators.Count -eq 1) 'open product policy validates one kind of token (a person)'
-Check ($validators[0].GetAttribute('tenant-id') -eq '__ENTRA_TENANT_ID__') 'it validates the tenant'
-Check ($validators[0].audiences.audience -eq '__ENTRA_AUDIENCE__') 'it validates the audience'
-Check ($validators[0].SelectNodes('.//claim[@name="scp"]/value').InnerText -eq '__ENTRA_SCOPE__') 'it requires the delegated scope (an app token has none)'
-Check ($validators[0].SelectNodes('.//claim[@name="roles"]/value').InnerText -eq '__ENTRA_USER_ROLE__') 'it requires the user app role'
-# A service must send key and token, so the open product refuses app tokens before validating.
+Check ($validators.Count -eq 2) 'open product policy validates two kinds of token (a person, a service)'
+$person = $open.SelectSingleNode('//choose/otherwise/validate-azure-ad-token')
 $appBranch = $open.SelectSingleNode('//choose/when[contains(@condition, "callerIsApp")]')
-Check (($null -ne $appBranch) -and ($appBranch.SelectSingleNode('return-response/set-status').code -eq '403') -and ($appBranch.SelectNodes('.//validate-azure-ad-token').Count -eq 0)) 'an app token is refused with 403, never validated or accepted'
-Check (-not (Get-Content -Raw (Join-Path $PolicyDir 'Product_EntraOpen_Policy.xml')).Contains('__ENTRA_ROLE__')) 'the open product does not use the service app role'
+$service = $appBranch.SelectSingleNode('validate-azure-ad-token')
+foreach ($v in @($person, $service)) {
+    Check (($v.GetAttribute('tenant-id') -eq '__ENTRA_TENANT_ID__') -and ($v.audiences.audience -eq '__ENTRA_AUDIENCE__') -and ($v.GetAttribute('output-token-variable-name') -eq 'callerJwt')) 'each token check validates the tenant and the audience and gives callerJwt'
+}
+Check ($person.SelectNodes('.//claim[@name="scp"]/value').InnerText -eq '__ENTRA_SCOPE__') 'a person needs the delegated scope (an app token has none)'
+Check ($person.SelectNodes('.//claim[@name="roles"]/value').InnerText -eq '__ENTRA_USER_ROLE__') 'a person needs the user app role'
+Check ($person.InnerXml.Contains('__ENTRA_CLIENT_APPS__') -and -not $service.InnerXml.Contains('__ENTRA_CLIENT_APPS__')) 'only the person check is limited to the listed client apps'
+$claims = @{}; foreach ($n in $service.SelectNodes('.//claim')) { $claims[$n.name] = $n.value }
+Check (($claims.Count -eq 3) -and ($claims['roles'] -eq '__ENTRA_ROLE__') -and ($claims['idtyp'] -eq 'app') -and ($claims['azpacr'] -eq '2')) 'a service needs the service app role, an app-only token and a certificate'
+# The address check (or, when services are not configured, the 403 refusal) comes before the token is validated.
+$appXml = $appBranch.InnerXml
+Check (($appXml.IndexOf('__APP_ACCESS__') -ge 0) -and ($appXml.IndexOf('__APP_ACCESS__') -lt $appXml.IndexOf('<validate-azure-ad-token'))) 'the service branch checks the address before it validates the token'
+$bicep = Get-Content -Raw (Join-Path $PolicyDir '../aifapimv2.bicep')
+Check ($bicep.Contains("func appsAccepted(e object) bool => !empty(e.?role ?? '') && !empty(e.?appAllowedClientIps ?? [])")) 'aifapimv2.bicep accepts app tokens only with a role and a list of addresses'
+Check ($bicep -match '(?s)func appAccessXml\(e object\) string => appsAccepted\(e\)\s*\? clientCheckXml\(clientRangeNumbers\(e\.appAllowedClientIps, false\)\)\s*: ''<return-response><set-status code="403"') 'aifapimv2.bicep renders the address check, or else a 403 refusal, for app tokens'
+# The line that renders the open product's policy fills in every placeholder the file has, the app ones from entraAuth.
+$openLine = ($bicep -split "`n" | Where-Object { $_.Contains('productEntraOpenPolicyTemplate, ') }) -join ''
+$openHolders = @([regex]::Matches((Get-Content -Raw (Join-Path $PolicyDir 'Product_EntraOpen_Policy.xml')), '__[A-Z_]+__') | ForEach-Object { $_.Value } | Select-Object -Unique)
+foreach ($h in $openHolders) { Check ($openLine.Contains("'$h', ")) ('aifapimv2.bicep fills in {0} in the open product policy' -f $h) }
+Check ($openLine.Contains("'__APP_ACCESS__', appAccessXml(p.entraAuth)") -and $openLine.Contains("'__ENTRA_ROLE__', xmlEscape(appsAccepted(p.entraAuth) ? p.entraAuth.role : 'none')")) 'aifapimv2.bicep renders the app branch from the product''s entraAuth'
 
 # A model offered in the first region only is not on the primary backend (a 404, never retried), so the
 # two OpenAI policies start such a request on the secondary backend. No other policy carries the list.
@@ -185,7 +201,7 @@ function SecondaryOnlyBody($xml, $list) {
 [xml]$reqlog = '<r>' + ((Get-Content -Raw (Join-Path $PolicyDir 'RequestBodyLog_Fragment.xml')) -replace '<!--[\s\S]*?-->', '') + '</r>'
 [xml]$secEvent = '<r>' + ((Get-Content -Raw (Join-Path $PolicyDir 'SecurityEvent_Fragment.xml')) -replace '<!--[\s\S]*?-->', '') + '</r>'
 $tierNamed = @{ 'aifapim-tier-blocked-manual' = 'b1b1,Blocked-UPPER'; 'aifapim-tier-restricted' = 'r1r1'; 'aifapim-tier-heavy' = 'h1h1,svc-beamline-xf99id9'; 'aifapim-tier-premium' = 'p1p1,r1r1' }
-$tierLimits = [ordered]@{ restricted = @(10, 100); heavy = @(250, 3000); premium = @(100, 1000); beamline = @(100, 1000); service = @(50, 500); default = @(50, 500) }
+$tierLimits = [ordered]@{ restricted = @(10, 100); heavy = @(250, 3000); premium = @(100, 1000); beamline = @(100, 1000); agent = @(100, 1000); service = @(50, 500); default = @(50, 500) }
 $tierText = (Get-Content -Raw (Join-Path $PolicyDir 'QuotaTiers_Fragment.xml')) -replace '<!--[\s\S]*?-->', ''
 foreach ($k in $tierNamed.Keys) { $tierText = $tierText.Replace('{{' + $k + '}}', $tierNamed[$k]) }
 $cases = { param($i) ($tierLimits.Keys | ForEach-Object { 'if (tier == &quot;' + $_ + '&quot;) { return ' + $tierLimits[$_][$i] + '000000L; }' }) -join "`n    " }
@@ -207,8 +223,15 @@ function SetBodyCode($xml) {
     $v = $xml.SelectSingleNode('//set-body').InnerText.Trim()
     return $v.Substring(2, $v.Length - 3)
 }
+# The client address and the address check, from aifapimv2.bicep, with the NSLS-II NAT pool as the list
+# (130.199.137.0/28, network to broadcast, as clientRangeNumbers gives for a product).
+$bicepText = Get-Content -Raw (Join-Path $PolicyDir '../aifapimv2.bicep')
+$addrXml = [regex]::Match($bicepText, "var clientAddressXml = '(.*?)'\r?\n").Groups[1].Value.Replace("\'", "'")
+$checkXml = [regex]::Match($bicepText, "func clientCheckXml\(numbers string\) string => '(.*?)'\r?\n").Groups[1].Value.Replace("\'", "'").Replace('${numbers}', '2194114816L, 2194114831L')
+$addrValue = ([xml]$addrXml).DocumentElement.GetAttribute('value').Trim()
+$checkCond = ([xml]$checkXml).SelectSingleNode('//when').GetAttribute('condition').Trim()
 $code = @"
-using System; using System.Collections.Generic; using System.Linq; using Newtonsoft.Json.Linq;
+using System; using System.Collections.Generic; using System.Text.RegularExpressions; using System.Linq; using Newtonsoft.Json.Linq;
 public class Hdrs { public Dictionary<string,string> d = new Dictionary<string,string>(); public string GetValueOrDefault(string k, string def){ return d.ContainsKey(k)? d[k]:def; } }
 public class Bdy { public string text = ""; public T As<T>(bool preserveContent = false) { if (typeof(T)==typeof(JObject)) return (T)(object)JObject.Parse(text); if (typeof(T)==typeof(byte[])) return (T)(object)System.Text.Encoding.UTF8.GetBytes(text); throw new Exception("type"); } }
 public class UrlInfo { public string Path = "/"; }
@@ -245,6 +268,7 @@ public static class Pol {
   public static object CallerId(Ctx context) { $(Body $open 'callerId') }
   public static object CallerClient(Ctx context) { $(Body $open 'callerClient') }
   public static object CallerName(Ctx context) { $(Body $open 'callerName') }
+  public static object CallerType(Ctx context) { $(Body $open 'callerType') }
   public static object UsageId(Ctx context) { $(Body $anthropic 'usageId') }
   public static object UsageName(Ctx context) { $(Body $anthropic 'usageName') }
   public static object AgentClient(Ctx context) { $((Body $anthropic 'agentClient').Replace('__ASSISTANT_CLIENT_ID__', $assistantApp)) }
@@ -260,6 +284,8 @@ public static class Pol {
   public static object QuotaDay(Ctx context) { $(Body $tiers 'quotaDay') }
   public static object QuotaMonth(Ctx context) { $(Body $tiers 'quotaMonth') }
   public static object QuotaMessage(Ctx context) { $(SetBodyCode $globalXml) }
+  public static object ClientAddress(Ctx context) { $($addrValue.Substring(2, $addrValue.Length - 3)) }
+  public static object ClientRefused(Ctx context) { $($checkCond.Substring(2, $checkCond.Length - 3)) }
 $(($metaNames | ForEach-Object { '  public static object Meta' + $_ + '(Ctx context) { ' + (MetaBody $trace $_) + ' }' }) -join "`n")
 }
 "@
@@ -278,7 +304,7 @@ $user = Token @{ oid = $oid; name = 'Ada Lovelace'; azp = '11111111-1111-1111-11
 $app = Token @{ oid = $oid; idtyp = 'app'; azp = '22222222-2222-2222-2222-222222222222'; azpacr = '2'; roles = @('Inference.Invoke') }
 
 # Which branch the token takes.
-Check ([Pol]::CallerIsApp((Context "Bearer $app")) -eq $true) 'app-only token is recognised (and refused)'
+Check ([Pol]::CallerIsApp((Context "Bearer $app")) -eq $true) 'app-only token takes the service branch'
 Check ([Pol]::CallerIsApp((Context "bearer $app")) -eq $true) 'the Bearer scheme is matched without regard to case'
 Check ([Pol]::CallerIsApp((Context "Bearer $user")) -eq $false) 'delegated token takes the person branch'
 Check ([Pol]::CallerIsApp((Context (('Bearer ' + (Token @{ oid = $oid; idtyp = 'user' }))))) -eq $false) 'idtyp user takes the person branch'
@@ -299,6 +325,11 @@ $c.Variables.d['callerId'] = [Pol]::CallerId($c)
 Check ([Pol]::CallerClient($c) -eq '11111111-1111-1111-1111-111111111111') 'client app is azp'
 $c.Variables.d['callerClient'] = [Pol]::CallerClient($c)
 Check ([Pol]::CallerName($c) -eq 'Ada Lovelace') 'a person is named by the name claim'
+Check ([Pol]::CallerType($c) -eq 'user') 'a person is caller type user'
+$c = WithToken $app $true
+Check (([Pol]::CallerId($c) -eq $oid.ToLowerInvariant()) -and ([Pol]::CallerType($c) -eq 'app')) 'a service is named by its object id, caller type app'
+$c.Variables.d['callerId'] = [Pol]::CallerId($c)
+Check (([Pol]::CallerClient($c) -eq '22222222-2222-2222-2222-222222222222') -and ([Pol]::CallerName($c) -eq $oid.ToLowerInvariant())) 'a service: its client is its own app, its name its object id (an app token has no name)'
 Check ([Pol]::CallerId((WithToken (Token @{ name = 'x' }) $false)) -eq '') 'a token with no oid has no identity (the request is refused)'
 Check ([Pol]::CallerId((WithToken (Token @{ oid = 'not-a-guid' }) $false)) -eq '') 'an oid that is not a GUID has no identity (the request is refused)'
 Check ([Pol]::CallerId((WithToken (Token @{ oid = "$oid\nX" }) $false)) -eq '') 'an oid with extra text has no identity (the request is refused)'
@@ -448,6 +479,8 @@ $c = New-Object Ctx; $c.Subscription = New-Object Sub; $c.Subscription.Id = 'svc
 Check ((Event $c).callerType -eq 'key') 'security event: a request with a subscription is a key caller'
 $c = New-Object Ctx; $c.Variables.d['callerType'] = 'user'
 Check ((Event $c).callerType -eq 'user') 'security event: a keyless request keeps the caller type the open product set'
+$c.Variables.d['callerType'] = 'app'
+Check ((Event $c).callerType -eq 'app') 'security event: a service token is caller type app'
 $c = New-Object Ctx; $c.Subscription = New-Object Sub; $c.Subscription.Id = 'sub-oid'; $c.Subscription.Name = 'Grace Hopper'
 Check (((Event $c).callerId -eq 'sub-oid') -and ((Event $c).callerName -eq 'Grace Hopper')) 'security event: before usageId is set, a keyed request is named by its subscription'
 $c = New-Object Ctx; $c.Variables.d['callerId'] = 'oid-1'; $c.Variables.d['callerName'] = 'Ada Lovelace'
@@ -461,8 +494,8 @@ Check (($e.status -eq 403) -and ($e.errorSource -eq 'ip-filter') -and ($e.reques
 # Quota tiers: the tier comes from usageId, the first match wins, and a tier's limits are read from
 # quotaDay and quotaMonth. The named values are filled in with test lists; the cases are the ones
 # aifapim.bicep builds from tokenQuotaTiers.
-function Tier($id) { $c = New-Object Ctx; $c.Variables.d['usageId'] = $id; $c.Variables.d['quotaTier'] = [Pol]::QuotaTier($c); return $c }
-function TierOf($id) { return [string](Tier $id).Variables.d['quotaTier'] }
+function Tier($id, $type = $null) { $c = New-Object Ctx; $c.Variables.d['usageId'] = $id; if ($null -ne $type) { $c.Variables.d['callerType'] = $type }; $c.Variables.d['quotaTier'] = [Pol]::QuotaTier($c); return $c }
+function TierOf($id, $type = $null) { return [string](Tier $id $type).Variables.d['quotaTier'] }
 Check ((TierOf '0a0a-person') -eq 'default') 'quota tier: an id on no list is default'
 Check ((TierOf '') -eq 'default') 'quota tier: no id is default, not a match on an empty list entry'
 Check ((TierOf 'b1b1') -eq 'blocked') 'quota tier: an id on the blocked list is blocked'
@@ -476,9 +509,15 @@ Check ((TierOf 'svc-beamlinex') -eq 'service') 'quota tier: svc-beamlinex is not
 Check ((TierOf 'svc-n2c-agent-x') -eq 'service') 'quota tier: any other svc- key is service'
 Check ((TierOf 'svc-beamline-xf99id9') -eq 'heavy') 'quota tier: a listed beamline key takes the list''s tier'
 Check ((TierOf 'xsvc-beamline-xf12id2') -eq 'default') 'quota tier: svc-beamline- must start the id'
+Check ((TierOf 'a1a1-app' 'app') -eq 'agent') 'quota tier: an app-only token caller is agent'
+Check ((TierOf 'a1a1-app' 'user') -eq 'default') 'quota tier: a person is not agent'
+Check ((TierOf 'h1h1' 'app') -eq 'heavy') 'quota tier: a listed app takes the list''s tier'
+Check ((TierOf 'b1b1' 'app') -eq 'blocked') 'quota tier: an app on the blocked list is blocked'
+$c = New-Object Ctx; $c.Subscription = New-Object Sub; $c.Subscription.Id = 'svc-x'; $c.Variables.d['usageId'] = 'svc-x'; $c.Variables.d['callerType'] = 'app'
+Check (([string][Pol]::QuotaTier($c)) -eq 'service') 'quota tier: a request with a valid key is not agent, whatever the caller type'
 foreach ($tier in $tierLimits.Keys) {
-    $id = switch ($tier) { 'restricted' { 'r1r1' } 'heavy' { 'h1h1' } 'premium' { 'p1p1' } 'beamline' { 'svc-beamline-xf12id2' } 'service' { 'svc-x' } default { '0a0a-person' } }
-    $c = Tier $id
+    $id = switch ($tier) { 'restricted' { 'r1r1' } 'heavy' { 'h1h1' } 'premium' { 'p1p1' } 'beamline' { 'svc-beamline-xf12id2' } 'agent' { 'a1a1-app' } 'service' { 'svc-x' } default { '0a0a-person' } }
+    $c = Tier $id $(if ($tier -eq 'agent') { 'app' } else { $null })
     Check (([Pol]::QuotaDay($c) -eq ([long]$tierLimits[$tier][0] * 1000000)) -and ([Pol]::QuotaMonth($c) -eq ([long]$tierLimits[$tier][1] * 1000000))) ('quota tier: {0} gets {1} M a day and {2} M a month' -f $tier, $tierLimits[$tier][0], $tierLimits[$tier][1])
 }
 $c = Tier 'b1b1'
@@ -492,6 +531,18 @@ $msg = [Pol]::QuotaMessage($c) | ConvertFrom-Json
 Check (($msg.error.code -eq 'token_quota_exceeded') -and $msg.error.message.Contains('250 million tokens a day') -and $msg.error.message.Contains('3000 million a month') -and $msg.error.message.Contains('tier heavy')) 'quota message: names the caller''s tier and its own limits'
 $msg = [Pol]::QuotaMessage((New-Object Ctx)) | ConvertFrom-Json
 Check ($msg.error.message.Contains('tier default')) 'quota message: before the tier is known it still builds, as default'
+
+# The address check: the client address the API policy resolves, and the range test on it.
+function Addr($peer, $socket = $null) { $c = New-Object Ctx; $c.Request.IpAddress = $peer; if ($null -ne $socket) { $c.Request.Headers.d['X-Azure-SocketIP'] = $socket }; return [string][Pol]::ClientAddress($c) }
+Check ((Addr '203.0.113.9' '130.199.137.2') -eq '203.0.113.9') 'client address: a public peer is the caller, whatever X-Azure-SocketIP says'
+Check ((Addr '10.11.1.4' '130.199.137.2') -eq '130.199.137.2') 'client address: behind Front Door (a private peer) it is X-Azure-SocketIP'
+Check ((Addr '10.11.1.4') -eq '') 'client address: a private peer with no X-Azure-SocketIP has none (and is refused)'
+function Refused($ip) { $c = New-Object Ctx; $c.Variables.d['clientAddress'] = $ip; return [bool][Pol]::ClientRefused($c) }
+foreach ($case in @(@('130.199.137.0', $false), @('130.199.137.2', $false), @('130.199.137.15', $false), @('130.199.137.16', $true),
+    @('130.199.136.255', $true), @('130.199.136.256', $true), @('999.199.137.2', $true), @('', $true), @('::1', $true),
+    @('130.199.137.2,203.0.113.9', $true), @(' 130.199.137.2', $true))) {
+    Check ((Refused $case[0]) -eq $case[1]) ('address check (NAT pool): "{0}" refused: {1}' -f $case[0], $case[1])
+}
 
 "failures: $bad"
 if ($bad -gt 0) { exit 1 }

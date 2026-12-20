@@ -319,27 +319,51 @@ Fetch the keys with
     no subscription is required (found on the first dev deploy).
     - **Its policy is the only access check.** `Product_EntraOpen_Policy.xml`
       is rendered only when `entraAuth` has `tenantId`, `audience`, `scope`
-      and `userRole` (`role` is not used); otherwise the product gets a policy that
+      and `userRole` (`role` and `appAllowedClientIps` are only for services);
+      otherwise the product gets a policy that
       answers 503, never the inheritance-only one (that would be anonymous
       access). An API can be in
       only one open product, so there is at most one; APIM's own refusal of a
       second one is not verified.
-    - **People only; a service needs key AND token.** The policy reads
-      `idtyp` from the token before it is validated: an app token (`app`) is
-      refused with 403 `KeyRequired`. Anything else must pass the person
-      checks (signature, tenant, audience, `scp` holds `scope`, `roles` holds
-      `userRole`, and `client-application-ids` when `clientApplicationIds` is
-      set); an app token has no `scp`, so one that hides its `idtyp` still
-      fails. Why: APIM sends a request with no key, or with a key that is not
-      valid, to the open product. When it accepted app tokens (until
-      2026-11-14), a beamline agent could leave its key out or use a
-      suspended one, so switching a key off no longer stopped it, and the
-      agents product's NAT-pool lock was held only by the global allow-list.
-      Services call with key and token through the agents product
-      (`Product_EntraAuth_Policy.xml`), where both are checked.
-    - **The caller is the token's `oid`**, which must look like a GUID or the
+    - **People, and services from the service addresses.** The policy reads
+      `idtyp` from the token before it is validated and picks a branch; each
+      branch validates the token with its own required claims, so the choice
+      cannot be abused (a delegated token cannot carry `idtyp` `app`, and an
+      app token has no `scp`).
+      - A person must pass the person checks: signature, tenant, audience,
+        `scp` holds `scope`, `roles` holds `userRole`, and
+        `client-application-ids` when `clientApplicationIds` is set.
+      - A service (an app-only token, `idtyp` `app`) is accepted only when
+        `entraAuth` has `role` and `appAllowedClientIps` (the NSLS-II NAT pool
+        in the NSLS-II files). The caller's address is checked first, then the
+        token: signature, tenant, audience, `roles` holds `role`, `idtyp` `app`
+        and `azpacr` `2` (a certificate). Which apps hold the role is decided in
+        Entra ID; the gateway keeps no list of apps. Without `role` and
+        `appAllowedClientIps` an app token gets 403 `KeyRequired`, as it did
+        from 2026-11-14.
+      - Why the address list: on v2 prod `allowedClientIps` is empty, so the
+        open product has no address check of its own, and services must stay on
+        site.
+      - **History.** Until 2026-11-14 the open product accepted app tokens with
+        no address check, so a beamline agent could leave its key out or use a
+        suspended one; it was then made people only, and services sent key and
+        token through the agents product (`Product_EntraAuth_Policy.xml`). From
+        the `add_agent_oauth_only` change the agents call with the token alone.
+        Switching a key off no longer stops a service: put its object id on the
+        blocked quota tier list (`quota-tier.py`, no deployment), or remove its
+        role in Entra ID (the last token still works for up to about 90
+        minutes). A service that still has a subscription key can call with it,
+        named by the subscription: delete the key or block its name as well.
+      - **Counted per service principal.** A keyless service is counted by the
+        object id of its service principal in the `agent` tier, not by a key:
+        hosts that share one app share one budget, and a tier list entry for it
+        is that object id.
+    - **The caller is the token's `oid`** (a person's object id, or the object
+      id of a service's service principal), which must look like a GUID or the
       request is refused with 401. The policy sets `callerId`, `callerName`
-      (the `name` claim), `callerType` (`user`) and `callerClient`, and
+      (the `name` claim; a service has none and is named by its object id),
+      `callerType` (`user`, or `app` for a service) and `callerClient` (`azp`,
+      for a service its own app), and
       deletes `Authorization`. The five inference policies turn these into
       `usageId` and `usageName` after their first `<base />`:
       `context.Subscription == null ? caller : subscription`. **Nothing may read
@@ -416,9 +440,11 @@ Fetch the keys with
       APIM's built-in Administrator (owner `/users/1`). It does not skip the
       token check (a valid key puts the request in its own product, so this
       product's policy still runs), but delete it, as for any new product.
-    - **Not verified yet:** that an app-only token gets 403 on the gateway
-      (the expressions are tested, the deploy is not); that APIM refuses a
-      second open product.
+    - **Not verified yet:** that a service token is accepted from
+      `appAllowedClientIps` and refused (403) from anywhere else, and that two
+      `validate-azure-ad-token` elements in separate branches deploy (the
+      expressions are tested, the deploy is not); that APIM refuses a second
+      open product.
     - Check expressions with `pwsh -NoProfile -File
       tests/policy/caller-policy-test.ps1` (fake context, unsigned tokens; it
       does not run `validate-azure-ad-token`).
@@ -659,7 +685,8 @@ Fetch the keys with
     tiers, in order: `blocked` (named value `aifapim-tier-blocked-manual`: 403
     from the fragment on every route, images and audio included), `restricted`,
     `heavy` and `premium` (named values `aifapim-tier-restricted`, `-heavy`,
-    `-premium`), `beamline` (an id starting `svc-beamline-`), `service` (any
+    `-premium`), `agent` (`callerType` `app`: an app-only token through the
+    open product), `beamline` (an id starting `svc-beamline-`), `service` (any
     other `svc-`) and `default`. A list is lower-case ids separated by commas,
     or `-` when empty (APIM keeps no empty named value); a match needs the
     commas on both sides, and the match ignores case. The lists are named
@@ -669,7 +696,8 @@ Fetch the keys with
     its other commands edit them. A policy that names a missing named value
     fails to deploy, which fails safe. The limits come from `tokenQuotaTiers`
     (defaults: restricted 10 M/100 M, heavy 250 M/3,000 M, premium
-    100 M/1,000 M, beamline 100 M/1,000 M, service 50 M/500 M, default
+    100 M/1,000 M, beamline 100 M/1,000 M, agent 100 M/1,000 M, service
+    50 M/500 M, default
     50 M/500 M, lowered from 250 M/3,000 M); Bicep builds one
     `if (tier == ...)` line per tier into the fragment, with `return 1L`
     after them (a tier without a line would get one token, never no limit).
