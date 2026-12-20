@@ -6,31 +6,35 @@
              and open settings of the product: the ip-filter block (only when the product
              has allowedClientIps), the tenant, the audience (the client ID of the gateway
              API app, as a v2 token carries it), the delegated scope and the user app
-             role, and, optionally, the client apps allowed to ask for a person's token. It runs where an API policy calls <base />, which every API policy
-             here does.
+             role, optionally the client apps allowed to ask for a person's token, and the
+             app role and addresses for services. It runs where an API policy calls
+             <base />, which every API policy here does.
              Because there is no key, THIS POLICY IS THE ONLY ACCESS CHECK for a keyless
              request: without it the product would be anonymous. aifapim.bicep therefore
              renders a deny-all policy instead when the product is open but has no
              complete entraAuth, and never the inheritance-only policy.
-             Only PEOPLE are accepted: a delegated token that holds the scope in its scp
-             claim and the user app role in its roles claim (assigned to the person or to
-             a group of theirs in Entra ID).
-             SERVICES ARE REFUSED HERE (403). A service (a beamline agent) must send both
-             its subscription key and its app token, and is handled in its own keyed
-             product (Product_EntraAuth_Policy.xml). If this product accepted app tokens,
-             a service could leave its key out, or send a suspended one (APIM ignores a
-             key that is not valid and comes here), so switching a key off would no
-             longer stop it. The refusal is chosen from the token's own idtyp claim
-             before it is validated; that is safe because a token that claims not to be
-             an app still has to pass the person checks, and an app token has no scp
+             PEOPLE: a delegated token that holds the scope in its scp claim and the user
+             app role in its roles claim (assigned to the person or to a group of theirs in
+             Entra ID), from one of the listed client apps when there is a list.
+             SERVICES (a beamline agent, a service agent): an app-only token (idtyp app)
+             that holds the service app role and was obtained with a certificate (azpacr
+             2), from one of the service addresses (appAllowedClientIps). Which apps hold
+             the role is decided in Entra ID; the gateway keeps no list of apps. Without
+             a role and a list of addresses aifapim.bicep puts a 403 refusal in place of
+             the address check, so every app token is refused. To stop one service, put
+             its object id on the blocked quota tier list (and delete or block any
+             subscription key it still has), or remove its role in Entra ID.
+             The branch is chosen from the token's own idtyp claim before it is validated;
+             that is safe because each branch validates the token with its own required
+             claims: a delegated token cannot carry idtyp app, and an app token has no scp
              claim, so it cannot pass as a person.
              After validation the caller is named by the oid claim (the object id of the
-             person), which is also how personal subscriptions
-             are named (see aifapim-key-issuance in the docs repository). The API policies
-             read callerId, callerName and callerType to name the caller where they used
-             to read the subscription. A request with a valid key never reaches this
-             policy: it is handled in its own product. A key that is not valid is ignored
-             by APIM, and the request comes here. -->
+             person, or of the service principal), which is also how personal
+             subscriptions are named (see aifapim-key-issuance in the docs repository). The
+             API policies read callerId, callerName and callerType to name the caller where
+             they used to read the subscription. A request with a valid key never reaches
+             this policy: it is handled in its own product. A key that is not valid is
+             ignored by APIM, and the request comes here. -->
         __PRODUCT_IP_FILTER__
         <set-variable name="callerIsApp" value="@{
             var h = context.Request.Headers.GetValueOrDefault(&quot;Authorization&quot;, &quot;&quot;);
@@ -40,13 +44,23 @@
         }" />
         <choose>
             <when condition="@(context.Variables.GetValueOrDefault&lt;bool&gt;(&quot;callerIsApp&quot;, false))">
-                <return-response>
-                    <set-status code="403" reason="Forbidden" />
-                    <set-header name="Content-Type" exists-action="override">
-                        <value>application/json</value>
-                    </set-header>
-                    <set-body>{"error":{"code":"KeyRequired","message":"A service must call with its subscription key (x-api-key) as well as its access token."}}</set-body>
-                </return-response>
+                __APP_ACCESS__
+                <validate-azure-ad-token tenant-id="__ENTRA_TENANT_ID__" output-token-variable-name="callerJwt" failed-validation-httpcode="401" failed-validation-error-message="A valid Microsoft Entra ID access token (Authorization: Bearer) for this gateway is required.">
+                    <audiences>
+                        <audience>__ENTRA_AUDIENCE__</audience>
+                    </audiences>
+                    <required-claims>
+                        <claim name="roles">
+                            <value>__ENTRA_ROLE__</value>
+                        </claim>
+                        <claim name="idtyp">
+                            <value>app</value>
+                        </claim>
+                        <claim name="azpacr">
+                            <value>2</value>
+                        </claim>
+                    </required-claims>
+                </validate-azure-ad-token>
             </when>
             <otherwise>
                 <validate-azure-ad-token tenant-id="__ENTRA_TENANT_ID__" output-token-variable-name="callerJwt" failed-validation-httpcode="401" failed-validation-error-message="A valid Microsoft Entra ID access token (Authorization: Bearer) for this gateway is required.">
@@ -84,17 +98,20 @@
                 </return-response>
             </when>
         </choose>
-        <set-variable name="callerType" value="user" />
-        <!-- The client app that asked for the token (azp, or appid in a v1 token). -->
+        <!-- app for a service (the quota tier fragment gives it the agent tier), user for a person. -->
+        <set-variable name="callerType" value="@(context.Variables.GetValueOrDefault&lt;bool&gt;(&quot;callerIsApp&quot;, false) ? &quot;app&quot; : &quot;user&quot;)" />
+        <!-- The client app that asked for the token (azp, or appid in a v1 token). For a
+             service it is the service's own app. -->
         <set-variable name="callerClient" value="@{
             var j = (Jwt)context.Variables[&quot;callerJwt&quot;];
             var c = j.Claims.GetValueOrDefault(&quot;azp&quot;, j.Claims.GetValueOrDefault(&quot;appid&quot;, &quot;&quot;));
             c = System.Text.RegularExpressions.Regex.Replace(c, &quot;[^A-Za-z0-9._@\\-]&quot;, &quot;_&quot;);
             return c.Length &gt; 64 ? c.Substring(0, 64) : c;
         }" />
-        <!-- A readable name for the metrics: the display name of the person. Control characters are replaced and the length is
-             cut, so a name cannot add lines or bulk to a log or a metric dimension. It is
-             never used to decide access. -->
+        <!-- A readable name for the metrics: the display name of the person. An app token
+             has no name, so a service is named by its object id. Control characters are
+             replaced and the length is cut, so a name cannot add lines or bulk to a log or
+             a metric dimension. It is never used to decide access. -->
         <set-variable name="callerName" value="@{
             var j = (Jwt)context.Variables[&quot;callerJwt&quot;];
             var n = j.Claims.GetValueOrDefault(&quot;name&quot;, j.Claims.GetValueOrDefault(&quot;preferred_username&quot;, &quot;&quot;));

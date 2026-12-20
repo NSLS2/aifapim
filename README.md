@@ -426,9 +426,10 @@ Pay particular attention to:
   covers its whole range) on top of the global list. `entraAuth`
   (`{ tenantId, audience, role }`) makes the product need a Microsoft Entra ID
   app-only token as well as the key (see "Authentication model"). `open: true`
-  makes it the open product for people: no key, a person's Microsoft Entra ID
-  token alone; services still need key and token (see
-  "Open product: Entra token, no key"). See `AGENTS.md` "Products".
+  makes it the open product: no key, a Microsoft Entra ID token alone, from a
+  person, or from a service when `entraAuth` also has `role` and
+  `appAllowedClientIps` (see "Open product: Entra token, no key"). See
+  `AGENTS.md` "Products".
 - `usageTrace` — optional; writes one Application Insights trace per request to
   the five inference APIs that names the caller. Needed for the open product.
 
@@ -572,22 +573,31 @@ to the user product or to the other service products.
 One entry of `serviceProducts` can set `open: true`. Callers of that product
 send no subscription key, only `Authorization: Bearer <token>`. The product's
 policy, `apim_policies/Product_EntraOpen_Policy.xml`, is then the only access
-check, and accepts people only:
+check. It accepts people, and services when they are configured:
 
 - **A person**: a delegated token for this gateway whose `scp` claim holds
   `entraAuth.scope` and whose `roles` claim holds `entraAuth.userRole` (an app
   role assigned to the person, or to a group they are in, in Entra ID).
   `entraAuth.clientApplicationIds` (optional) limits which client apps may ask
   for a person's token.
-- **Not a service principal.** An app-only token is refused with HTTP 403
-  (`KeyRequired`). A service calls with its subscription key and its token
-  through a key-and-token product, so switching its key off always stops it.
-  Without the key, or with a key that is not valid, APIM would send it here.
+- **A service** (an app-only token, `idtyp` `app`), only when `entraAuth` has
+  `role` and `appAllowedClientIps`: the caller's address must be in
+  `appAllowedClientIps` (checked first, HTTP 403 otherwise), and the token must
+  hold `role` in its `roles` claim and have been obtained with a certificate
+  (`azpacr` `2`). Which apps hold the role is decided in Entra ID; the gateway
+  keeps no list of apps. Without both settings an app-only token is refused with
+  HTTP 403 (`KeyRequired`).
+- **Stopping one service.** There is no key to switch off. Put the object id of
+  its service principal on the blocked tier list (see "Token quotas"), or remove
+  its role in Entra ID (a token already issued stays valid for up to about 90
+  minutes). If the service also still has a subscription key, delete the key or
+  block its name too: a keyed request is named by its subscription.
 
 Things to know:
 
 - **It needs all of `tenantId`, `audience`, `scope` and `userRole`**
-  (`role` is not used). With less, or with no `entraAuth`, the product renders a
+  (`role` and `appAllowedClientIps` are only for services). With less, or with
+  no `entraAuth`, the product renders a
   policy that answers every request with HTTP 503, never an
   inheritance-only policy, which would leave the product open to anyone.
 - **An API can be in only one open product.** The API policies still say a
@@ -641,16 +651,17 @@ in millions of tokens). A caller is in the first tier that matches:
 | restricted | ids on `aifapim-tier-restricted` | 10 M / 100 M |
 | heavy | ids on `aifapim-tier-heavy` | 250 M / 3,000 M |
 | premium | ids on `aifapim-tier-premium` | 100 M / 1,000 M |
+| agent | services with an app-only token and no key, not on a list | 100 M / 1,000 M |
 | beamline | keys named `svc-beamline-*` not on a list | 100 M / 1,000 M |
 | service | other `svc-*` keys not on a list | 50 M / 500 M |
 | default | everyone else | 50 M / 500 M |
 
 The lists hold lower-case ids (a person's Entra object id, which names their key
-and is in their token, or a service key's name) separated by commas, and a dash
-when empty. They are named values read when a request runs, so changing one
-needs no deployment. Bicep does not create them (a deployment would reset
-them): `quota-tier.py` in `aifapim-config` does (`init` first, then `add`,
-`remove`, `block` and `unblock`).
+and is in their token, a service principal's object id, or a service key's name)
+separated by commas, and a dash when empty. They are named values read when a
+request runs, so changing one needs no deployment. Bicep does not create them
+(a deployment would reset them): `quota-tier.py` in `aifapim-config` does
+(`init` first, then `add`, `remove`, `block` and `unblock`).
 With `quotaSync` on (`modules/quota-sync.bicep`), a timer function makes the
 heavy and premium lists equal to Entra groups every 10 minutes, so `add` and
 `remove` on those two lists are overwritten: change the groups instead.

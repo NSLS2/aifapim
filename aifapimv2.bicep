@@ -79,12 +79,13 @@ type quotaLimits = {
   monthMillions: int
 }
 
-@description('Token quota of each tier, per caller (the key, or for a keyless caller the token object id) and shared by every LLM API. Over the quota the gateway answers 403; the day resets at 00:00 UTC and the month on the 1st. Counted per gateway. A caller is in the first tier that matches: the named values aifapim-tier-blocked-manual (refused), aifapim-tier-restricted, aifapim-tier-heavy and aifapim-tier-premium (lists of lower-case ids, made by quota-tier.py in aifapim-config), then beamline (keys named svc-beamline-), service (other svc- keys), and default for everyone else. See apim_policies/QuotaTiers_Fragment.xml.')
+@description('Token quota of each tier, per caller (the key, or for a keyless caller the token object id) and shared by every LLM API. Over the quota the gateway answers 403; the day resets at 00:00 UTC and the month on the 1st. Counted per gateway. A caller is in the first tier that matches: the named values aifapim-tier-blocked-manual (refused), aifapim-tier-restricted, aifapim-tier-heavy and aifapim-tier-premium (lists of lower-case ids, made by quota-tier.py in aifapim-config), then agent (an app-only token with no key, through the open product; counted per service principal), beamline (keys named svc-beamline-), service (other svc- keys), and default for everyone else. See apim_policies/QuotaTiers_Fragment.xml.')
 param tokenQuotaTiers {
   restricted: quotaLimits
   heavy: quotaLimits
   premium: quotaLimits
   beamline: quotaLimits
+  agent: quotaLimits
   service: quotaLimits
   default: quotaLimits
 } = {
@@ -92,6 +93,7 @@ param tokenQuotaTiers {
   heavy: { dayMillions: 250, monthMillions: 3000 }
   premium: { dayMillions: 100, monthMillions: 1000 }
   beamline: { dayMillions: 100, monthMillions: 1000 }
+  agent: { dayMillions: 100, monthMillions: 1000 }
   service: { dayMillions: 50, monthMillions: 500 }
   default: { dayMillions: 50, monthMillions: 500 }
 }
@@ -115,7 +117,7 @@ param apimProductDisplayName string = 'AIFAPIM'
 @description('Description for the APIM product.')
 param apimProductDescription string = 'AI Foundry APIM product. Groups the Azure OpenAI, Azure OpenAI v1 Messages, and Anthropic APIs.'
 
-@description('Extra APIM products for service (machine) keys. Each entry is { name, displayName, description, allowedClientIps?, entraAuth? }. Each holds the three inference APIs and the catalog API, like the user product. allowedClientIps (IPv4 addresses, or CIDR ranges taken from the network to the broadcast address) restricts the product to those callers, in addition to the global allowedClientIps. entraAuth ({ tenantId, audience, role }) makes the product need a Microsoft Entra ID app-only access token as well as the key: signed by the tenant, issued for the audience (the client ID of the gateway API app), holding the app role, and obtained with a certificate. open: true makes it the OPEN product: no subscription key is needed, the Entra token alone decides access, from a service principal (the app role, with a certificate) or from a person (a delegated token holding the scope). An open product needs entraAuth { tenantId, audience, role, scope, userRole } (role is the app role for services, scope the delegated scope and userRole the app role a person must hold) and may add clientApplicationIds (client app IDs allowed to ask for a person\'s token); without them it denies every request. An API can be in only one open product, so there is at most one. Keep the real values out of this repository (they belong in the environment parameter file).')
+@description('Extra APIM products for service (machine) keys. Each entry is { name, displayName, description, allowedClientIps?, entraAuth? }. Each holds the three inference APIs and the catalog API, like the user product. allowedClientIps (IPv4 addresses, or CIDR ranges taken from the network to the broadcast address) restricts the product to those callers, in addition to the global allowedClientIps. entraAuth ({ tenantId, audience, role }) makes the product need a Microsoft Entra ID app-only access token as well as the key: signed by the tenant, issued for the audience (the client ID of the gateway API app), holding the app role, and obtained with a certificate. open: true makes it the OPEN product: no subscription key is needed, the Entra token alone decides access, from a person (a delegated token holding the scope) or from a service principal (the app role, with a certificate, from appAllowedClientIps). An open product needs entraAuth { tenantId, audience, scope, userRole } (scope the delegated scope and userRole the app role a person must hold); without them it denies every request. It may add clientApplicationIds (client app IDs allowed to ask for a person\'s token), and role with appAllowedClientIps (IPv4 addresses or CIDR ranges, network to broadcast) to accept app-only tokens from those addresses; without both, app-only tokens are refused with 403. An API can be in only one open product, so there is at most one. Keep the real values out of this repository (they belong in the environment parameter file).')
 param serviceProducts array = []
 
 @description('Switch for the open (keyless) product. When false, an entry of serviceProducts with open: true is still created, but its policy refuses every request with HTTP 401 OpenProductDisabled, so no request gets in without a subscription key. The product is not deleted (an incremental deployment never deletes it), so switching off always means this refusing policy. Default true.')
@@ -276,7 +278,7 @@ func clientRangeNumbers(ips array, usable bool) string => join(map(ips, ip => co
 
 var clientAddressXml = '<set-variable name="clientAddress" value="@{ var peer = context.Request.IpAddress; if (Regex.IsMatch(peer, &quot;^[0-9]{1,3}([.][0-9]{1,3}){3}$&quot;)) { var o = peer.Split(\'.\'); var a = Convert.ToInt32(o[0]); var b = Convert.ToInt32(o[1]); if (a == 10 || (a == 172 &amp;&amp; b >= 16 &amp;&amp; b &lt;= 31) || (a == 192 &amp;&amp; b == 168) || (a == 100 &amp;&amp; b >= 64 &amp;&amp; b &lt;= 127)) { return context.Request.Headers.GetValueOrDefault(&quot;X-Azure-SocketIP&quot;, &quot;&quot;).Trim(); } } return peer; }" />'
 
-func clientCheckXml(numbers string) string => '<choose><when condition="@{ var ip = (string)context.Variables.GetValueOrDefault(&quot;clientAddress&quot;, &quot;&quot;); if (!Regex.IsMatch(ip, &quot;^[0-9]{1,3}([.][0-9]{1,3}){3}$&quot;)) { return true; } var o = ip.Split(\'.\'); var n = Convert.ToInt64(o[0]) * 16777216L + Convert.ToInt64(o[1]) * 65536L + Convert.ToInt64(o[2]) * 256L + Convert.ToInt64(o[3]); var r = new long[] { ${numbers} }; for (var i = 0; i &lt; r.Length; i += 2) { if (n >= r[i] &amp;&amp; n &lt;= r[i + 1]) { return false; } } return true; }"><return-response><set-status code="403" reason="Forbidden" /></return-response></when></choose>'
+func clientCheckXml(numbers string) string => '<choose><when condition="@{ var ip = (string)context.Variables.GetValueOrDefault(&quot;clientAddress&quot;, &quot;&quot;); if (!Regex.IsMatch(ip, &quot;^[0-9]{1,3}([.][0-9]{1,3}){3}$&quot;)) { return true; } var o = ip.Split(\'.\'); foreach (var x in o) { if (Convert.ToInt64(x) > 255L) { return true; } } var n = Convert.ToInt64(o[0]) * 16777216L + Convert.ToInt64(o[1]) * 65536L + Convert.ToInt64(o[2]) * 256L + Convert.ToInt64(o[3]); var r = new long[] { ${numbers} }; for (var i = 0; i &lt; r.Length; i += 2) { if (n >= r[i] &amp;&amp; n &lt;= r[i + 1]) { return false; } } return true; }"><return-response><set-status code="403" reason="Forbidden" /></return-response></when></choose>'
 
 func dropIpFilter(xml string) string => replace(replace(xml, '<ip-filter action="allow">', ''), '</ip-filter>', '')
 
@@ -430,17 +432,23 @@ var productIpPolicyTemplate = v2Policy(loadTextContent('apim_policies/Product_Ip
 var productEntraAuthPolicyTemplate = loadTextContent('apim_policies/Product_EntraAuth_Policy.xml')
 
 // The open product needs no subscription key, so its policy is the only access
-// check. It accepts people only (services must send key and token, in their own
-// product). It is rendered only when entraAuth is complete (tenantId, audience,
-// scope and userRole; role is not used); anything less renders a policy that refuses every request, never an
-// inheritance-only one, which would leave the product open to anyone. The optional
-// clientApplicationIds list is written as client-application-ids in the branch
-// that validates a person's token. With openProductEnabled false the open product
-// gets a policy that refuses every request instead (401 OpenProductDisabled).
+// check. It is rendered only when entraAuth is complete for people (tenantId,
+// audience, scope and userRole); anything less renders a policy that refuses every
+// request, never an inheritance-only one, which would leave the product open to
+// anyone. The optional clientApplicationIds list is written as
+// client-application-ids in the branch that validates a person's token. App-only
+// tokens (services) are accepted only with role and appAllowedClientIps both set:
+// __APP_ACCESS__ is then the address check, otherwise a 403 refusal, so a product
+// without them is people only. With openProductEnabled false the open product gets
+// a policy that refuses every request instead (401 OpenProductDisabled).
 var productEntraOpenPolicyTemplate = loadTextContent('apim_policies/Product_EntraOpen_Policy.xml')
 var productOpenDisabledPolicyXml = '<policies><inbound><base /><return-response><set-status code="401" reason="Unauthorized" /><set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header><set-body>{"error":{"code":"OpenProductDisabled","message":"Keyless access is switched off on this gateway. Send a subscription key in the x-api-key header."}}</set-body></return-response></inbound><backend><base /></backend><outbound><base /></outbound><on-error><base /></on-error></policies>'
 var productDenyAllPolicyXml = '<policies><inbound><base /><return-response><set-status code="503" reason="Service Unavailable" /><set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header><set-body>{"error":{"code":"ProductNotConfigured","message":"This product is open but its Entra ID settings are incomplete."}}</set-body></return-response></inbound><backend><base /></backend><outbound><base /></outbound><on-error><base /></on-error></policies>'
 func entraOpenComplete(e object) bool => !empty(e.?tenantId ?? '') && !empty(e.?audience ?? '') && !empty(e.?scope ?? '') && !empty(e.?userRole ?? '')
+func appsAccepted(e object) bool => !empty(e.?role ?? '') && !empty(e.?appAllowedClientIps ?? [])
+func appAccessXml(e object) string => appsAccepted(e)
+  ? clientCheckXml(clientRangeNumbers(e.appAllowedClientIps, false))
+  : '<return-response><set-status code="403" reason="Forbidden" /><set-header name="Content-Type" exists-action="override"><value>application/json</value></set-header><set-body>{"error":{"code":"KeyRequired","message":"App-only tokens are not accepted here. A service must call with its subscription key (x-api-key) as well as its access token."}}</set-body></return-response>'
 func clientAppsXml(ids array) string => empty(ids) ? '' : '<client-application-ids>\n                        ${join(map(ids, id => '<application-id>${replace(replace(replace(replace(replace(id, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '&quot;'), '\'', '&apos;')}</application-id>'), '\n                        ')}\n                    </client-application-ids>'
 var serviceProductsResolved = map(serviceProducts, p => {
   name: p.name
@@ -451,7 +459,7 @@ var serviceProductsResolved = map(serviceProducts, p => {
     ? !openProductEnabled
       ? productOpenDisabledPolicyXml
       : (entraOpenComplete(p.?entraAuth ?? {})
-        ? replace(replace(replace(replace(replace(replace(productEntraOpenPolicyTemplate, '__PRODUCT_IP_FILTER__', productIpFilterXml(p.?allowedClientIps ?? [])), '__ENTRA_CLIENT_APPS__', clientAppsXml(p.entraAuth.?clientApplicationIds ?? [])), '__ENTRA_TENANT_ID__', xmlEscape(p.entraAuth.tenantId)), '__ENTRA_AUDIENCE__', xmlEscape(p.entraAuth.audience)), '__ENTRA_SCOPE__', xmlEscape(p.entraAuth.scope)), '__ENTRA_USER_ROLE__', xmlEscape(p.entraAuth.userRole))
+        ? replace(replace(replace(replace(replace(replace(replace(replace(productEntraOpenPolicyTemplate, '__PRODUCT_IP_FILTER__', productIpFilterXml(p.?allowedClientIps ?? [])), '__ENTRA_CLIENT_APPS__', clientAppsXml(p.entraAuth.?clientApplicationIds ?? [])), '__APP_ACCESS__', appAccessXml(p.entraAuth)), '__ENTRA_ROLE__', xmlEscape(appsAccepted(p.entraAuth) ? p.entraAuth.role : 'none')), '__ENTRA_TENANT_ID__', xmlEscape(p.entraAuth.tenantId)), '__ENTRA_AUDIENCE__', xmlEscape(p.entraAuth.audience)), '__ENTRA_SCOPE__', xmlEscape(p.entraAuth.scope)), '__ENTRA_USER_ROLE__', xmlEscape(p.entraAuth.userRole))
         : productDenyAllPolicyXml)
     : !empty(p.?entraAuth ?? {})
     ? replace(replace(replace(replace(productEntraAuthPolicyTemplate, '__PRODUCT_IP_FILTER__', productIpFilterXml(p.?allowedClientIps ?? [])), '__ENTRA_TENANT_ID__', xmlEscape(p.entraAuth.tenantId)), '__ENTRA_AUDIENCE__', xmlEscape(p.entraAuth.audience)), '__ENTRA_ROLE__', xmlEscape(p.entraAuth.role))
