@@ -84,7 +84,7 @@
                 var o = new JObject();
                 o[&quot;day&quot;] = day;
                 o[&quot;month&quot;] = month;
-                o[&quot;models&quot;] = new JArray(models.OrderByDescending(x =&gt; (long)x[&quot;month&quot;]).Take(50));
+                o[&quot;models&quot;] = new JArray(models.OrderByDescending(x =&gt; (long)x[&quot;month&quot;]));
                 o[&quot;as_of&quot;] = DateTime.UtcNow.ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
                 return o.ToString(Newtonsoft.Json.Formatting.None);
             } catch {
@@ -128,7 +128,7 @@
         o[&quot;as_of&quot;] = u == null ? JValue.CreateNull() : u[&quot;as_of&quot;];
         o[&quot;note&quot;] = u == null
             ? &quot;Usage is not available at the moment; the tier and limits are current.&quot;
-            : &quot;Used is prompt plus completion tokens from the token metrics, a few minutes behind. The gateway's own counter enforces the limits and can differ a little.&quot;;
+            : &quot;Used is an estimate: prompt plus completion tokens from the token metrics, a few minutes behind. The gateway's own counter enforces the limits and can differ.&quot;;
         return o.ToString();
       }</set-body>
     </return-response>

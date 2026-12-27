@@ -301,7 +301,14 @@ Fetch the keys with
     panels': prompt plus completion tokens since 00:00 UTC of the day and of the
     month, matched on `Subscription ID`; Claude cache reads and writes are not
     in it. It is a few minutes behind and is not the counter that enforces the
-    quota. The result is cached for 60 seconds (`cache-store-value`), keyed by
+    quota, so the answer calls it an estimate. Azure Monitor documents limits on
+    custom metric dimensions (100 values, 1,000 series) past which values are
+    dropped; the same `AppMetrics` rows were reconciled with the gateway log on
+    prod v2 (`aifapim-config` `AGENTS.md`, 2026-12-13: 169,888 calls against
+    169,886 successful POSTs in 30 days), so no loss has been seen. Repeat that
+    check if the number of callers grows a lot. `models` lists every model, so
+    its rows add up to the totals. The result is cached for 60 seconds
+    (`cache-store-value`), keyed by
     the caller and the UTC day (`usagePeriod`, fixed once per request and also
     used for the query bounds (start of the month to the end of that day) and
     the reset times, so a result from before

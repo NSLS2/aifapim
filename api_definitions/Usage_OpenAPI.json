@@ -10,7 +10,7 @@
       "get": {
         "operationId": "getMyUsage",
         "summary": "The caller's quota tier, limits and token usage",
-        "description": "Used is prompt plus completion tokens since 00:00 UTC of the day and of the month, per model and in total. When usage cannot be read, used, models and as_of are null and the tier and limits are still returned. Limited to 10 calls a minute per caller; usage is cached for 60 seconds.",
+        "description": "Used is an estimate from the token metrics: prompt plus completion tokens since 00:00 UTC of the day and of the month, in total and for every model. When usage cannot be read, used, models and as_of are null and the tier and limits are still returned. Limited to 10 calls a minute per caller; usage is cached for 60 seconds.",
         "responses": {
           "200": {
             "description": "Quota and usage of the caller",

@@ -604,6 +604,9 @@ $la = '{"tables":[{"name":"PrimaryResult","columns":[{"name":"Model"},{"name":"D
 $raw = UsageDataFor 200 $la
 $d = $raw | ConvertFrom-Json
 Check (($d.day -eq 50000101) -and ($d.month -eq 120002003) -and ($d.models.Count -eq 3) -and ($d.models[0].model -eq 'claude-opus-5-5') -and ($d.models[2].model -eq 'unknown') -and ($raw -match '"as_of":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"')) 'usage: rows are summed, sorted by month and a missing model is unknown'
+$many = '{"tables":[{"rows":[' + ((1..60 | ForEach-Object { '["m' + $_ + '",1,' + $_ + ']' }) -join ',') + ']}]}'
+$d = UsageDataFor 200 $many | ConvertFrom-Json
+Check (($d.models.Count -eq 60) -and ($d.month -eq 1830) -and ($d.models[0].model -eq 'm60')) 'usage: every model is listed, so the rows add up to the totals'
 $d = UsageDataFor 200 '{"tables":[{"rows":[]}]}' | ConvertFrom-Json
 Check (($d.day -eq 0) -and ($d.month -eq 0) -and ($d.models.Count -eq 0)) 'usage: no rows is zero use'
 Check (((UsageDataFor $null '') -eq '') -and ((UsageDataFor 403 '{}') -eq '') -and ((UsageDataFor 200 'not json') -eq '')) 'usage: a timeout, a refusal or an unreadable answer gives no usage (not cached)'
