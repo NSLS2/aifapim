@@ -96,19 +96,18 @@ foreach ($name in $inference) {
     $tier = $text.IndexOf('<!-- __QUOTA_TIER__ -->')
     Check (([regex]::Matches($text, '__QUOTA_TIER__').Count -eq 1) -and ($tier -gt $text.IndexOf('name="usageId"')) -and ($tier -lt $text.IndexOf('<!-- __REQUEST_LOG__ -->'))) ('{0}: the quota tier fragment is inserted once, after usageId and before the request log' -f $name)
 }
-# The quota headers: the two quota limits of the three LLM policies give Microsoft's estimate of the
-# tokens left, and outbound adds the tier and the two limits wherever the quota was counted. The
-# per-minute limit (set so high that it never applies) sends no headers.
+# The quota headers: outbound adds the tier and the two limits wherever the quota was counted. No
+# limit element sends a header: remaining-quota-tokens-header-name sent none on dev, and the
+# per-minute limit (set so high that it never applies) counts nothing useful.
 foreach ($name in $inference | Where-Object { $_ -match '^(AOAI|OpenAIv1|Anthropic)' }) {
     $text = Get-Content -Raw (Join-Path $PolicyDir $name)
-    Check ($text.Contains('token-quota-period="Daily" estimate-prompt-tokens="true" remaining-quota-tokens-header-name="x-aifapim-quota-day-remaining" />') -and $text.Contains('token-quota-period="Monthly" estimate-prompt-tokens="true" remaining-quota-tokens-header-name="x-aifapim-quota-month-remaining" />')) ('{0}: the day and month quotas send the tokens left' -f $name)
     $counted = $text.IndexOf('<set-variable name="quotaCounted" value="@(true)" />')
     Check (($counted -gt $text.IndexOf('token-quota-period="Monthly"')) -and ($counted -lt $text.IndexOf('<!-- __REQUEST_LOG__ -->'))) ('{0}: quotaCounted is set right after the quota limits' -f $name)
     [xml]$x = $text
     $when = $x.SelectSingleNode('//outbound/choose/when[contains(@condition, "quotaCounted")]')
     $names = @($when.SelectNodes('set-header') | ForEach-Object { $_.name }) -join ','
     Check ($names -eq 'x-aifapim-quota-tier,x-aifapim-quota-day-limit,x-aifapim-quota-month-limit') ('{0}: outbound sends the tier and the limits when the quota was counted' -f $name)
-    Check (-not ($text -match 'remaining-tokens-header-name|tokens-consumed-header-name')) ('{0}: the per-minute limit sends no headers' -f $name)
+    Check (-not ($text -match '-header-name=')) ('{0}: no token limit sends a header of its own' -f $name)
 }
 # GET /usage/me names the caller like the inference policies, runs the tier fragment once (a blocked
 # caller is refused), then limits calls per caller, all before Log Analytics is asked.

@@ -949,13 +949,11 @@ step if this happens again.
   or Entra object id; the Token usage dashboard shows who). The query was run
   against Classic prod and v2 prod on 1 December: the job's key at 847 million,
   the next key at 59 million, nothing on v2.
-- At first no remaining-quota header was sent: `remaining-quota-tokens-header-name`
-  produced none on any API (tested on dev with `estimate-prompt-tokens` false),
-  so the 403 message does not refer to one. The quota elements now set it again
-  (`x-aifapim-quota-day-remaining`, `x-aifapim-quota-month-remaining`, with
-  `estimate-prompt-tokens` true), next to the tier and limit headers; whether it
-  appears is to be checked on dev. `GET /usage/me` gives the used tokens either
-  way.
+- No remaining-quota header is sent: `remaining-quota-tokens-header-name`
+  produced none on any API on dev, with `estimate-prompt-tokens` false and again
+  (2026-12-27) with it true, so the 403 message does not refer to one. Responses
+  carry the tier and limits (`x-aifapim-quota-*`) instead, and `GET /usage/me`
+  gives the used tokens.
 - `tests/policy/caller-policy-test.ps1` checks that the three policies hold the
   same two counters in the right place and that the service-level policy builds
   the message after the event.

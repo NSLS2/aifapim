@@ -312,13 +312,15 @@ Fetch the keys with
     null. The tier and limits are read on every call, so a tier change shows at
     once. `usage` is in Front Door's `edgeKnownPaths`. The query goes over the
     Azure Monitor private link scope of the request body log (main workspace in
-    the scope, query access mode Open). **Not verified until the dev run:**
-    that `api.loganalytics.io` resolves to the private endpoint from the
-    gateway's integration subnet, that the conditioned role lets the gateway
-    identity query `AppMetrics` through that endpoint, that the built-in cache
-    works on Standard v2, and that APIM accepts the expressions (`List`,
-    `OrderByDescending`, `JValue.CreateNull`, `Newtonsoft.Json.Formatting`).
-    Checked by `tests/policy/caller-policy-test.ps1`.
+    the scope, query access mode Open). **Verified on v2 dev, 2026-12-27**
+    (person token, no key, through Front Door): APIM accepted the policy; the
+    query reached Log Analytics through the private link with the conditioned
+    role; the cache works (`as_of` unchanged within 60 s); tokens of a model
+    call showed in `day.used` about 2 minutes later, so the figures are up to
+    about 3 minutes behind. The new path in the Front Door known-paths rule took
+    about 8 minutes to apply; until then Front Door answered `/usage` with its
+    own 403 ("The request is blocked."). Checked by
+    `tests/policy/caller-policy-test.ps1`.
 - **Products** (the same on dev and prod). A key's product decides which
   product-level policy applies to it, and a subscription's scope can be changed
   in place (`PATCH` `properties.scope`), keeping its name and key values.
@@ -763,21 +765,17 @@ Fetch the keys with
   - **Quota headers.** On the three LLM APIs, every response the quota was
     counted for carries `x-aifapim-quota-tier`, `x-aifapim-quota-day-limit`
     and `x-aifapim-quota-month-limit` (tokens; set in `<outbound>` when the
-    inbound variable `quotaCounted` exists, so not on image or audio routes),
-    and `x-aifapim-quota-day-remaining` and `x-aifapim-quota-month-remaining`
-    from `remaining-quota-tokens-header-name` on the two quota elements.
-    Microsoft says the remaining value is an estimate that may be missing and
-    reads high until usage nears the quota. The per-minute limit (10 million,
-    never reached) no longer sends `consumed-tokens` and `remaining-tokens`.
-    A 403 for a used-up quota comes from `<on-error>` and has none of these
-    headers; its body names the tier and limits. An earlier dev test (with
-    `estimate-prompt-tokens` false, `APIM_V2_MIGRATION.md`) got no remaining
-    header on any API; they are kept to test again with it true. **Not verified
-    until the dev run:** that the remaining headers appear at all, that
-    `azure-openai-token-limit` accepts the attribute (its own
-    Microsoft Learn page now redirects to `llm-token-limit`), and that the
-    headers reach the client on a streamed response and through Front Door.
-    `GET /usage/me` (above) gives the used tokens.
+    inbound variable `quotaCounted` exists, so not on image or audio routes).
+    Verified on v2 dev, 2026-12-27, on all three APIs, a streamed Anthropic
+    response included, through Front Door. No token limit element sends a
+    header of its own: the per-minute limit (10 million, never reached) no
+    longer sends `consumed-tokens` and `remaining-tokens`, and
+    `remaining-quota-tokens-header-name` on the quota elements sent nothing on
+    dev, with `estimate-prompt-tokens` false (`APIM_V2_MIGRATION.md`) or true
+    (2026-12-27, all three APIs; Microsoft says the estimate may be missing
+    until usage nears the quota), so it is not used. A 403 for a used-up quota
+    comes from `<on-error>` and has none of these headers; its body names the
+    tier and limits. `GET /usage/me` (above) gives the used tokens.
   - **The tier lists are kept by a timer function** (`quotaSync`,
     `modules/quota-sync.bicep`; the code is `quota-sync-function/` in
     `aifapim-config`). It runs every 10 minutes as the user-assigned identity

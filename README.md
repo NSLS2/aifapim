@@ -529,14 +529,12 @@ sentinel must appear only in `<set-body>`, never in a comment).
 
 **Quota and usage for the caller (v2).** Responses of the three LLM APIs carry
 the caller's quota tier and token limits (`x-aifapim-quota-tier`,
-`x-aifapim-quota-day-limit`, `x-aifapim-quota-month-limit`) and API
-Management's estimate of the tokens left (`x-aifapim-quota-day-remaining`,
-`x-aifapim-quota-month-remaining`; it may be missing and reads high until the
-quota is nearly used). `GET /usage/me` (`Usage_Policy.xml`) returns the tier,
+`x-aifapim-quota-day-limit`, `x-aifapim-quota-month-limit`).
+`GET /usage/me` (`Usage_Policy.xml`) returns the tier,
 the limits and the tokens used today and this month, in total and per model,
 read from the token metrics in Log Analytics with the gateway's managed
 identity (which may read the `AppMetrics` table only) and cached for 60
-seconds. The figures are a few minutes behind; the gateway's own counter
+seconds. The figures are up to about 3 minutes behind; the gateway's own counter
 enforces the limits.
 
 ### Authentication model
