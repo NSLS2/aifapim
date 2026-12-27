@@ -291,7 +291,10 @@ Fetch the keys with
     refuses an id that is not `[A-Za-z0-9._-]{1,128}` with 400, because the id
     goes into the query. Used is read from `AppMetrics` with `send-request` to
     the Log Analytics query API (`https://api.loganalytics.io`, the gateway
-    workspace's customer id filled in at `__USAGE_WORKSPACE_ID__`) with the
+    workspace's customer id filled in at `__USAGE_WORKSPACE_ID__`; that id is
+    known only during the deployment, so the policy resource is written in
+    `aifapimv2.bicep` after the `api` module, not inside it: a runtime value
+    passed into the module hides all of its resources from a what-if) with the
     gateway's managed identity, which holds a conditioned Log Analytics Data
     Reader on `AppMetrics` only (`usageTableReader`, the
     `workspace-table-reader` module). The count is the dashboard's quota

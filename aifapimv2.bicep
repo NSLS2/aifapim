@@ -889,10 +889,23 @@ module api 'modules/api.bicep' = {
     catalogProductDisplayName: catalogProductDisplayName
     catalogProductDescription: catalogProductDescription
     serviceProducts: serviceProductsResolved
-    usageApiXml: usageApiXml
     usageApiPath: usageApiPath
     usageOpenApiSpec: loadTextContent('api_definitions/Usage_OpenAPI.json')
   }
+}
+
+// The usage API's policy is written here, not in modules/api.bicep: it holds the workspace's
+// customer id, a value known only during the deployment, and passing it into the module would
+// hide every resource of the module from a what-if.
+resource usageApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' = {
+  name: '${apiManagementServiceName}/usage-api/policy'
+  properties: {
+    format: 'xml'
+    value: usageApiXml
+  }
+  dependsOn: [
+    api
+  ]
 }
 
 // Monitoring Metrics Publisher on App Insights, so the custom token metrics appear.

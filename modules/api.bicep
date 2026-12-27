@@ -111,10 +111,7 @@ param catalogProductDisplayName string
 @description('Description for the catalog product.')
 param catalogProductDescription string
 
-@description('Inline policy XML for the usage API (GET /usage/me). Empty creates no usage API.')
-param usageApiXml string = ''
-
-@description('Inline OpenAPI (JSON) spec for the usage API.')
+@description('Inline OpenAPI (JSON) spec for the usage API (GET /usage/me). Empty creates no usage API. Its policy is written by the caller (aifapimv2.bicep), because it holds the workspace id, which is known only during the deployment; inside this module that would hide every resource here from a what-if.')
 param usageOpenApiSpec string = ''
 
 @description('URL path for the usage API (no leading slash).')
@@ -781,10 +778,11 @@ resource apimProductCatalogApi 'Microsoft.ApiManagement/service/products/apis@20
 // --- Usage API: the caller's own quota and token usage ---
 //
 // GET /usage/me answers from the policy (tier and limits from the quota tier
-// fragment, usage from Log Analytics); no backend is contacted. In the user and
-// service products, not in the catalog product. Chained after the catalog link.
+// fragment, usage from Log Analytics); no backend is contacted, and until the
+// policy is written the API has no backend to reach. In the user and service
+// products, not in the catalog product. Chained after the catalog link.
 
-resource usageApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (!empty(usageApiXml)) {
+resource usageApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (!empty(usageOpenApiSpec)) {
   parent: parentAPIM
   name: usageApiName
   dependsOn: [apimProductCatalogApi]
@@ -802,19 +800,9 @@ resource usageApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (!empty
   }
 }
 
-resource usageApiPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' = if (!empty(usageApiXml)) {
-  parent: usageApi
-  name: 'policy'
-  properties: {
-    format: 'xml'
-    value: usageApiXml
-  }
-}
-
-resource apimProductUsageApi 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = if (!empty(usageApiXml)) {
+resource apimProductUsageApi 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = if (!empty(usageOpenApiSpec)) {
   parent: apimProduct
-  name: usageApiName
-  dependsOn: [usageApiPolicy]
+  name: usageApi.name
 }
 
 // --- Service products ---
@@ -852,7 +840,7 @@ var serviceProductApiNames = concat([
   bflApiName
   maiApiName
   catalogApiName
-], empty(usageApiXml) ? [] : [usageApiName])
+], empty(usageOpenApiSpec) ? [] : [usageApiName])
 var serviceProductApiLinks = flatten(map(range(0, length(serviceProducts)), i => map(serviceProductApiNames, a => {
   productIndex: i
   api: a
