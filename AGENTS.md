@@ -303,7 +303,8 @@ Fetch the keys with
     in it. It is a few minutes behind and is not the counter that enforces the
     quota. The result is cached for 60 seconds (`cache-store-value`), keyed by
     the caller and the UTC day (`usagePeriod`, fixed once per request and also
-    used for the query bounds and the reset times, so a result from before
+    used for the query bounds (start of the month to the end of that day) and
+    the reset times, so a result from before
     midnight is never shown as the new day's); a failed, refused, partial (HTTP
     200 with an `error`, such as `PartialError`) or slow query (10 s timeout) is
     not cached, and the answer

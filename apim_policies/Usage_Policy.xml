@@ -49,8 +49,9 @@
             var day = (DateTime)context.Variables[&quot;usagePeriod&quot;];
             var dayStart = &quot;datetime(&quot; + day.ToString(&quot;yyyy-MM-dd&quot;) + &quot;)&quot;;
             var monthStart = &quot;datetime(&quot; + new DateTime(day.Year, day.Month, 1).ToString(&quot;yyyy-MM-dd&quot;) + &quot;)&quot;;
+            var dayEnd = &quot;datetime(&quot; + day.AddDays(1).ToString(&quot;yyyy-MM-dd&quot;) + &quot;)&quot;;
             var q = &quot;AppMetrics&quot;
-              + &quot; | where TimeGenerated &gt;= &quot; + monthStart
+              + &quot; | where TimeGenerated &gt;= &quot; + monthStart + &quot; and TimeGenerated &lt; &quot; + dayEnd
               + &quot; | where Name in (\&quot;Prompt Tokens\&quot;, \&quot;Completion Tokens\&quot;)&quot;
               + &quot; | where tostring(Properties[\&quot;Subscription ID\&quot;]) =~ \&quot;&quot; + id + &quot;\&quot;&quot;
               + &quot; | summarize Day = sumif(Sum, TimeGenerated &gt;= &quot; + dayStart + &quot;), Month = sum(Sum) by Model = tostring(Properties[\&quot;Model\&quot;])&quot;

@@ -592,7 +592,9 @@ foreach ($case in @(@($oid.ToLowerInvariant(), $false), @('svc-beamline-xf12id2'
     Check ([bool][Pol]::UsageRefused((UsageCtx $case[0])) -eq $case[1]) ('usage: id "{0}" refused: {1}' -f ($case[0] -replace "`n", '\n'), $case[1])
 }
 $q = ([Pol]::UsageQuery((UsageCtx 'svc-x' ([DateTime]'2026-12-27'))) | ConvertFrom-Json).query
-Check ($q.Contains('| where tostring(Properties["Subscription ID"]) =~ "svc-x"') -and $q.Contains('Name in ("Prompt Tokens", "Completion Tokens")') -and $q.Contains('| where TimeGenerated >= datetime(2026-12-01)') -and $q.Contains('sumif(Sum, TimeGenerated >= datetime(2026-12-27))') -and $q.EndsWith('| project Model, Day, Month')) 'usage: the query sums prompt and completion tokens of the caller, today and this month, per model'
+$q31 = ([Pol]::UsageQuery((UsageCtx 'svc-x' ([DateTime]'2026-12-31'))) | ConvertFrom-Json).query
+Check ($q31.Contains('>= datetime(2026-12-01) and TimeGenerated < datetime(2027-01-01)') -and $q31.Contains('sumif(Sum, TimeGenerated >= datetime(2026-12-31))')) 'usage: on the last day of the month the query ends at the new year, not later'
+Check ($q.Contains('| where tostring(Properties["Subscription ID"]) =~ "svc-x"') -and $q.Contains('Name in ("Prompt Tokens", "Completion Tokens")') -and $q.Contains('| where TimeGenerated >= datetime(2026-12-01) and TimeGenerated < datetime(2026-12-28)') -and $q.Contains('sumif(Sum, TimeGenerated >= datetime(2026-12-27))') -and $q.EndsWith('| project Model, Day, Month')) 'usage: the query sums prompt and completion tokens of the caller, today and this month (ending with the fixed day), per model'
 function UsageDataFor($status, $body) {
     $c = New-Object Ctx
     if ($null -ne $status) { $r = New-Object IResponse; $r.StatusCode = $status; $r.Body.text = $body; $c.Variables.d['usageQuery'] = $r.psobject.BaseObject }
