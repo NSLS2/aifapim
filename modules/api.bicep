@@ -111,6 +111,14 @@ param catalogProductDisplayName string
 @description('Description for the catalog product.')
 param catalogProductDescription string
 
+@description('Inline OpenAPI (JSON) spec for the usage API (GET /usage/me). Empty creates no usage API. Its policy is written by the caller (aifapimv2.bicep), because it holds the workspace id, which is known only during the deployment; inside this module that would hide every resource here from a what-if.')
+param usageOpenApiSpec string = ''
+
+@description('URL path for the usage API (no leading slash).')
+param usageApiPath string = 'usage'
+
+var usageApiName = 'usage-api'
+
 @description('Service products, each { name, displayName, description, policyXml, open }. policyXml is a product-level policy, or empty for none. An open product (open: true) needs no subscription key: its policy is then the only access check, so it is never empty. Add an open product under a new name; never set open on an existing keyed product.')
 param serviceProducts array = []
 
@@ -767,9 +775,40 @@ resource apimProductCatalogApi 'Microsoft.ApiManagement/service/products/apis@20
   dependsOn: [catalogProductCatalogApi]
 }
 
+// --- Usage API: the caller's own quota and token usage ---
+//
+// GET /usage/me answers from the policy (tier and limits from the quota tier
+// fragment, usage from Log Analytics); no backend is contacted, and until the
+// policy is written the API has no backend to reach. In the user and service
+// products, not in the catalog product. Chained after the catalog link.
+
+resource usageApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = if (!empty(usageOpenApiSpec)) {
+  parent: parentAPIM
+  name: usageApiName
+  dependsOn: [apimProductCatalogApi]
+  properties: {
+    displayName: 'AIFAPIM Usage API'
+    description: 'Returns the caller\'s own quota tier, token limits and token usage. No backend call is made.'
+    format: 'openapi+json'
+    value: usageOpenApiSpec
+    path: usageApiPath
+    subscriptionRequired: true
+    subscriptionKeyParameterNames: {
+      header: 'x-api-key'
+      query: 'subscription-key'
+    }
+  }
+}
+
+resource apimProductUsageApi 'Microsoft.ApiManagement/service/products/apis@2024-05-01' = if (!empty(usageOpenApiSpec)) {
+  parent: apimProduct
+  name: usageApi.name
+}
+
 // --- Service products ---
 //
-// Same APIs as the user product (the five inference APIs and the catalog API).
+// Same APIs as the user product (the five inference APIs, the catalog API and,
+// where it exists, the usage API).
 // A product-level policy (the NAT-pool lock) is added when the entry has one.
 // Everything is written one at a time, in this order: products, then their
 // policies, then their API links. The policy comes before the links so an open
@@ -783,7 +822,7 @@ resource apimProductCatalogApi 'Microsoft.ApiManagement/service/products/apis@20
 resource serviceProduct 'Microsoft.ApiManagement/service/products@2024-05-01' = [for p in serviceProducts: {
   parent: parentAPIM
   name: p.name
-  dependsOn: [apimProductCatalogApi]
+  dependsOn: [apimProductCatalogApi, apimProductUsageApi]
   properties: {
     displayName: p.displayName
     description: p.description
@@ -794,14 +833,14 @@ resource serviceProduct 'Microsoft.ApiManagement/service/products@2024-05-01' = 
   }
 }]
 
-var serviceProductApiNames = [
+var serviceProductApiNames = concat([
   apiName
   openaiV1MessagesApiName
   anthropicApiName
   bflApiName
   maiApiName
   catalogApiName
-]
+], empty(usageOpenApiSpec) ? [] : [usageApiName])
 var serviceProductApiLinks = flatten(map(range(0, length(serviceProducts)), i => map(serviceProductApiNames, a => {
   productIndex: i
   api: a

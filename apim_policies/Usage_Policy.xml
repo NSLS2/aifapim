@@ -1,0 +1,145 @@
+<policies>
+  <inbound>
+    <!-- The ip-filter allow-list below is substituted at deploy time by
+         aifapimv2.bicep from the allowedClientIps parameter. -->
+    <ip-filter action="allow">
+      __ALLOWED_CLIENT_IPS__
+    </ip-filter>
+    <!-- Run the product-level policy: the key or token check and the NAT-pool lock. -->
+    <base />
+    <!-- The caller, named as in the inference policies: a key by its subscription, a keyless
+         request by the token's object id (set by the open product). -->
+    <set-variable name="usageId" value="@(context.Subscription == null ? (string)context.Variables.GetValueOrDefault(&quot;callerId&quot;, &quot;&quot;) : context.Subscription.Id)" />
+    <set-variable name="usageName" value="@(context.Subscription == null ? (string)context.Variables.GetValueOrDefault(&quot;callerName&quot;, &quot;&quot;) : context.Subscription.Name)" />
+    <!-- __QUOTA_TIER__ -->
+    <rate-limit-by-key calls="10" renewal-period="60" counter-key="@(&quot;usage:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" />
+    <!-- The id goes into the query below, so it is limited to the characters of an object id or
+         a key name. -->
+    <choose>
+      <when condition="@(!Regex.IsMatch((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;), &quot;^[A-Za-z0-9._-]{1,128}\\z&quot;))">
+        <return-response>
+          <set-status code="400" reason="Bad Request" />
+          <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+          </set-header>
+          <set-body>{"error":{"code":"UnsupportedCaller","message":"Usage cannot be looked up for this caller name."}}</set-body>
+        </return-response>
+      </when>
+    </choose>
+    <!-- Tokens used, from the token metrics in Log Analytics (the gateway identity may read
+         AppMetrics only), cached per caller for 60 seconds. The same count as the dashboard's
+         quota panels: prompt plus completion tokens since 00:00 UTC of the day and of the month.
+         It is a few minutes behind and is not the counter that enforces the quota. A failed or
+         slow query is not cached, nor is a partial result (HTTP 200 with an error such as
+         PartialError): the answer then has the tier and limits and no usage. The UTC day
+         is fixed once here and used for the cache key, the query and the reset times, so a result
+         cached before midnight is never shown as the new day's. -->
+    <set-variable name="usagePeriod" value="@(DateTime.UtcNow.Date)" />
+    <cache-lookup-value key="@(&quot;usage:&quot; + (string)context.Variables[&quot;usageId&quot;] + &quot;:&quot; + ((DateTime)context.Variables[&quot;usagePeriod&quot;]).ToString(&quot;yyyy-MM-dd&quot;))" variable-name="usageData" />
+    <choose>
+      <when condition="@(!context.Variables.ContainsKey(&quot;usageData&quot;))">
+        <send-request mode="new" response-variable-name="usageQuery" timeout="10" ignore-error="true">
+          <set-url>https://api.loganalytics.io/v1/workspaces/__USAGE_WORKSPACE_ID__/query</set-url>
+          <set-method>POST</set-method>
+          <set-header name="Content-Type" exists-action="override">
+            <value>application/json</value>
+          </set-header>
+          <set-body>@{
+            var id = (string)context.Variables[&quot;usageId&quot;];
+            var day = (DateTime)context.Variables[&quot;usagePeriod&quot;];
+            var dayStart = &quot;datetime(&quot; + day.ToString(&quot;yyyy-MM-dd&quot;) + &quot;)&quot;;
+            var monthStart = &quot;datetime(&quot; + new DateTime(day.Year, day.Month, 1).ToString(&quot;yyyy-MM-dd&quot;) + &quot;)&quot;;
+            var dayEnd = &quot;datetime(&quot; + day.AddDays(1).ToString(&quot;yyyy-MM-dd&quot;) + &quot;)&quot;;
+            var q = &quot;AppMetrics&quot;
+              + &quot; | where TimeGenerated &gt;= &quot; + monthStart + &quot; and TimeGenerated &lt; &quot; + dayEnd
+              + &quot; | where Name in (\&quot;Prompt Tokens\&quot;, \&quot;Completion Tokens\&quot;)&quot;
+              + &quot; | where tostring(Properties[\&quot;Subscription ID\&quot;]) =~ \&quot;&quot; + id + &quot;\&quot;&quot;
+              + &quot; | summarize Day = sumif(Sum, TimeGenerated &gt;= &quot; + dayStart + &quot;), Month = sum(Sum) by Model = tostring(Properties[\&quot;Model\&quot;])&quot;
+              + &quot; | project Model, Day, Month&quot;;
+            return new JObject(new JProperty(&quot;query&quot;, q)).ToString();
+          }</set-body>
+          <authentication-managed-identity resource="https://api.loganalytics.io" />
+        </send-request>
+        <set-variable name="usageData" value="@{
+            var r = context.Variables.GetValueOrDefault&lt;IResponse&gt;(&quot;usageQuery&quot;, null);
+            if (r == null || r.StatusCode != 200) { return &quot;&quot;; }
+            try {
+                var body = r.Body.As&lt;JObject&gt;();
+                if (body[&quot;error&quot;] != null &amp;&amp; body[&quot;error&quot;].Type != JTokenType.Null) { return &quot;&quot;; }
+                var rows = (JArray)body[&quot;tables&quot;][0][&quot;rows&quot;];
+                long day = 0, month = 0;
+                var models = new List&lt;JObject&gt;();
+                foreach (JArray row in rows) {
+                    var d = Convert.ToInt64(row[1].Value&lt;double&gt;());
+                    var m = Convert.ToInt64(row[2].Value&lt;double&gt;());
+                    day += d;
+                    month += m;
+                    var name = (string)row[0];
+                    var e = new JObject();
+                    e[&quot;model&quot;] = string.IsNullOrEmpty(name) ? &quot;unknown&quot; : name;
+                    e[&quot;day&quot;] = d;
+                    e[&quot;month&quot;] = m;
+                    models.Add(e);
+                }
+                var o = new JObject();
+                o[&quot;day&quot;] = day;
+                o[&quot;month&quot;] = month;
+                o[&quot;models&quot;] = new JArray(models.OrderByDescending(x =&gt; (long)x[&quot;month&quot;]));
+                o[&quot;as_of&quot;] = DateTime.UtcNow.ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
+                return o.ToString(Newtonsoft.Json.Formatting.None);
+            } catch {
+                return &quot;&quot;;
+            }
+        }" />
+        <choose>
+          <when condition="@(((string)context.Variables[&quot;usageData&quot;]).Length &gt; 0)">
+            <cache-store-value key="@(&quot;usage:&quot; + (string)context.Variables[&quot;usageId&quot;] + &quot;:&quot; + ((DateTime)context.Variables[&quot;usagePeriod&quot;]).ToString(&quot;yyyy-MM-dd&quot;))" value="@((string)context.Variables[&quot;usageData&quot;])" duration="60" />
+          </when>
+        </choose>
+      </when>
+    </choose>
+    <return-response>
+      <set-status code="200" reason="OK" />
+      <set-header name="Content-Type" exists-action="override">
+        <value>application/json</value>
+      </set-header>
+      <set-body>@{
+        var period = (DateTime)context.Variables[&quot;usagePeriod&quot;];
+        var data = (string)context.Variables.GetValueOrDefault(&quot;usageData&quot;, &quot;&quot;);
+        var u = data.Length &gt; 0 ? JObject.Parse(data) : null;
+        var caller = new JObject();
+        caller[&quot;id&quot;] = (string)context.Variables[&quot;usageId&quot;];
+        caller[&quot;name&quot;] = (string)context.Variables.GetValueOrDefault(&quot;usageName&quot;, &quot;&quot;);
+        caller[&quot;type&quot;] = context.Subscription != null ? &quot;key&quot; : (string)context.Variables.GetValueOrDefault(&quot;callerType&quot;, &quot;user&quot;);
+        var day = new JObject();
+        day[&quot;limit&quot;] = (long)context.Variables[&quot;quotaDay&quot;];
+        day[&quot;used&quot;] = u == null ? JValue.CreateNull() : u[&quot;day&quot;];
+        day[&quot;resets&quot;] = period.AddDays(1).ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
+        var month = new JObject();
+        month[&quot;limit&quot;] = (long)context.Variables[&quot;quotaMonth&quot;];
+        month[&quot;used&quot;] = u == null ? JValue.CreateNull() : u[&quot;month&quot;];
+        month[&quot;resets&quot;] = new DateTime(period.Year, period.Month, 1).AddMonths(1).ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
+        var o = new JObject();
+        o[&quot;caller&quot;] = caller;
+        o[&quot;tier&quot;] = (string)context.Variables[&quot;quotaTier&quot;];
+        o[&quot;day&quot;] = day;
+        o[&quot;month&quot;] = month;
+        o[&quot;models&quot;] = u == null ? JValue.CreateNull() : u[&quot;models&quot;];
+        o[&quot;as_of&quot;] = u == null ? JValue.CreateNull() : u[&quot;as_of&quot;];
+        o[&quot;note&quot;] = u == null
+            ? &quot;Usage is not available at the moment; the tier and limits are current.&quot;
+            : &quot;Used is an estimate: prompt plus completion tokens from the token metrics, a few minutes behind. The gateway's own counter enforces the limits and can differ.&quot;;
+        return o.ToString();
+      }</set-body>
+    </return-response>
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

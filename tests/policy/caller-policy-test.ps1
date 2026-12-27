@@ -2,7 +2,7 @@
 # usageId / usageName variables of the inference policies and the usage trace fragment against a
 # fake APIM context, and checks them with hand-made (unsigned) tokens: which tokens are treated
 # as service principals, which object id, name and client the caller gets, and how a keyed or a
-# keyless request is named. It also checks the policy files statically: that no inference policy
+# keyless request is named, and the GET /usage/me policy. It also checks the policy files statically: that no inference policy
 # reads context.Subscription outside the two usageId / usageName variables, and that no policy
 # uses a Regex member APIM does not allow, and that every API spec in api_definitions declares the
 # gateway's credentials (the x-api-key header or an Entra bearer token) and nothing else.
@@ -96,6 +96,42 @@ foreach ($name in $inference) {
     $tier = $text.IndexOf('<!-- __QUOTA_TIER__ -->')
     Check (([regex]::Matches($text, '__QUOTA_TIER__').Count -eq 1) -and ($tier -gt $text.IndexOf('name="usageId"')) -and ($tier -lt $text.IndexOf('<!-- __REQUEST_LOG__ -->'))) ('{0}: the quota tier fragment is inserted once, after usageId and before the request log' -f $name)
 }
+# The quota headers: outbound adds the tier and the two limits wherever the quota was counted. No
+# limit element sends a header: remaining-quota-tokens-header-name sent none on dev, and the
+# per-minute limit (set so high that it never applies) counts nothing useful.
+foreach ($name in $inference | Where-Object { $_ -match '^(AOAI|OpenAIv1|Anthropic)' }) {
+    $text = Get-Content -Raw (Join-Path $PolicyDir $name)
+    $counted = $text.IndexOf('<set-variable name="quotaCounted" value="@(true)" />')
+    Check (($counted -gt $text.IndexOf('token-quota-period="Monthly"')) -and ($counted -lt $text.IndexOf('<!-- __REQUEST_LOG__ -->'))) ('{0}: quotaCounted is set right after the quota limits' -f $name)
+    [xml]$x = $text
+    $when = $x.SelectSingleNode('//outbound/choose/when[contains(@condition, "quotaCounted")]')
+    $names = @($when.SelectNodes('set-header') | ForEach-Object { $_.name }) -join ','
+    Check ($names -eq 'x-aifapim-quota-tier,x-aifapim-quota-day-limit,x-aifapim-quota-month-limit') ('{0}: outbound sends the tier and the limits when the quota was counted' -f $name)
+    Check (-not ($text -match '-header-name=')) ('{0}: no token limit sends a header of its own' -f $name)
+}
+# GET /usage/me names the caller like the inference policies, runs the tier fragment once (a blocked
+# caller is refused), then limits calls per caller, all before Log Analytics is asked.
+$usageText = Get-Content -Raw (Join-Path $PolicyDir 'Usage_Policy.xml')
+Check ([regex]::Matches($usageText, 'context\.Subscription\.(Id|Name)').Count -eq 2) 'Usage_Policy.xml: reads context.Subscription.Id/Name only for usageId and usageName'
+$uId = $usageText.IndexOf('name="usageId"'); $uTier = $usageText.IndexOf('<!-- __QUOTA_TIER__ -->'); $uLimit = $usageText.IndexOf('<rate-limit-by-key'); $uQuery = $usageText.IndexOf('<send-request')
+Check (($usageText.IndexOf('<base />') -lt $uId) -and ($uId -lt $uTier) -and ($uTier -lt $uLimit) -and ($uLimit -lt $uQuery)) 'Usage_Policy.xml: product policy, usageId, tier fragment, rate limit, then the query'
+Check ([regex]::Matches($usageText, '__QUOTA_TIER__').Count -eq 1) 'Usage_Policy.xml: the quota tier fragment is inserted once'
+foreach ($v in @('usageId', 'usageName')) {
+    $line = { param($s) [regex]::Match($s, '<set-variable name="' + $v + '" value="[^"]*" />').Value }
+    $u = & $line $usageText
+    $same = @($inference | ForEach-Object { & $line (Get-Content -Raw (Join-Path $PolicyDir $_)) } | Where-Object { $_ -ne $u }).Count -eq 0
+    Check (($u.Length -gt 0) -and $same) ('Usage_Policy.xml: {0} is the same expression as in the five inference policies' -f $v)
+}
+$usageKey = 'key="@(&quot;usage:&quot; + (string)context.Variables[&quot;usageId&quot;] + &quot;:&quot; + ((DateTime)context.Variables[&quot;usagePeriod&quot;]).ToString(&quot;yyyy-MM-dd&quot;))"'
+Check (([regex]::Matches($usageText, [regex]::Escape($usageKey)).Count -eq 2) -and $usageText.Contains('<cache-lookup-value ' + $usageKey) -and $usageText.Contains('<cache-store-value ' + $usageKey)) 'Usage_Policy.xml: the cache is keyed by the caller and the UTC day, the same key for lookup and store'
+Check ($usageText.IndexOf('name="usagePeriod"') -lt $usageText.IndexOf('<cache-lookup-value')) 'Usage_Policy.xml: the period is fixed before the cache is read'
+Check ($usageText.Contains('<rate-limit-by-key calls="10" renewal-period="60" counter-key="@(&quot;usage:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" />')) 'Usage_Policy.xml: 10 calls a minute per caller, keyed usage:usageId'
+$usageComments = ([regex]::Matches($usageText.Replace('<!-- __QUOTA_TIER__ -->', ''), '<!--[\s\S]*?-->') | ForEach-Object { $_.Value }) -join "`n"
+Check (-not ($usageComments -match '__[A-Z_]+__')) 'Usage_Policy.xml: no placeholder in a comment other than the tier marker'
+$v2Text = Get-Content -Raw (Join-Path $PolicyDir '../aifapimv2.bicep')
+Check ($v2Text.Contains("'__USAGE_WORKSPACE_ID__', logAnalyticsWorkspace.outputs.customerId") -and $v2Text.Contains("quotaTierMarker, quotaTiersXml), '__USAGE_WORKSPACE_ID__'")) 'aifapimv2.bicep fills in the tier fragment and the workspace in the usage policy'
+Check ($v2Text -match "(?s)module usageTableReader 'modules/workspace-table-reader\.bicep'.*?principalId: apiManagement\.outputs\.apiManagementIdentityPrincipalId\s*tableNames: \[ 'AppMetrics' \]") 'aifapimv2.bicep: the gateway identity may read AppMetrics only'
+
 $global = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
 Check ($global.Contains('Source.Contains(&quot;token-limit&quot;)') -and $global.Contains('StatusCode == 403') -and $global.IndexOf('__SECURITY_EVENT__') -lt $global.IndexOf('<return-response>')) 'Global_Policy.xml: a token quota 403 gets a readable body, after the security event is logged'
 
@@ -209,6 +245,16 @@ $tierText = $tierText.Replace('__QUOTA_DAY_CASES__', (& $cases 0)).Replace('__QU
 $tierText = $tierText.Replace('__USAGE_TRACE__', '')
 [xml]$tiers = '<r>' + $tierText + '</r>'
 [xml]$globalXml = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
+[xml]$usageXml = Get-Content -Raw (Join-Path $PolicyDir 'Usage_Policy.xml')
+function ExprCode($v) {
+    $v = $v.Trim()
+    if ($v.StartsWith('@{') -and $v.EndsWith('}')) { return $v.Substring(2, $v.Length - 3) }
+    if ($v.StartsWith('@(') -and $v.EndsWith(')')) { return 'return ' + $v.Substring(2, $v.Length - 3) + ';' }
+    throw "not an expression: $v"
+}
+$usageRefusedCode = ExprCode ($usageXml.SelectNodes('//when') | Where-Object { $_.GetAttribute('condition') -like '*Regex.IsMatch*' } | Select-Object -First 1).GetAttribute('condition')
+$usageQueryCode = ExprCode $usageXml.SelectSingleNode('//send-request/set-body').InnerText
+$usageAnswerCode = ExprCode $usageXml.SelectSingleNode('//return-response[set-status/@code="200"]/set-body').InnerText
 function EventBody($xml) {
     $v = $xml.SelectSingleNode('//log-to-eventhub').InnerText.Trim()
     return $v.Substring(2, $v.Length - 3)
@@ -237,6 +283,7 @@ public class Bdy { public string text = ""; public T As<T>(bool preserveContent 
 public class UrlInfo { public string Path = "/"; }
 public class Req { public Hdrs Headers = new Hdrs(); public Bdy Body = new Bdy(); public UrlInfo Url = new UrlInfo(); public UrlInfo OriginalUrl = new UrlInfo(); public string IpAddress = "203.0.113.9"; public string Method = "POST"; }
 public class RespInfo { public int StatusCode = 200; }
+public class IResponse { public int StatusCode = 200; public Bdy Body = new Bdy(); }
 public class ErrInfo { public string Source = ""; public string Reason = ""; }
 public class Vars {
   public Dictionary<string,object> d = new Dictionary<string,object>();
@@ -284,6 +331,10 @@ public static class Pol {
   public static object QuotaDay(Ctx context) { $(Body $tiers 'quotaDay') }
   public static object QuotaMonth(Ctx context) { $(Body $tiers 'quotaMonth') }
   public static object QuotaMessage(Ctx context) { $(SetBodyCode $globalXml) }
+  public static object UsageRefused(Ctx context) { $usageRefusedCode }
+  public static object UsageQuery(Ctx context) { $usageQueryCode }
+  public static object UsageData(Ctx context) { $(Body $usageXml 'usageData') }
+  public static object UsageAnswer(Ctx context) { $usageAnswerCode }
   public static object ClientAddress(Ctx context) { $($addrValue.Substring(2, $addrValue.Length - 3)) }
   public static object ClientRefused(Ctx context) { $($checkCond.Substring(2, $checkCond.Length - 3)) }
 $(($metaNames | ForEach-Object { '  public static object Meta' + $_ + '(Ctx context) { ' + (MetaBody $trace $_) + ' }' }) -join "`n")
@@ -531,6 +582,56 @@ $msg = [Pol]::QuotaMessage($c) | ConvertFrom-Json
 Check (($msg.error.code -eq 'token_quota_exceeded') -and $msg.error.message.Contains('250 million tokens a day') -and $msg.error.message.Contains('3000 million a month') -and $msg.error.message.Contains('tier heavy')) 'quota message: names the caller''s tier and its own limits'
 $msg = [Pol]::QuotaMessage((New-Object Ctx)) | ConvertFrom-Json
 Check ($msg.error.message.Contains('tier default')) 'quota message: before the tier is known it still builds, as default'
+
+# GET /usage/me: only a plain id goes into the query, the query result is summed per model, and the
+# answer has the tier and limits, with no usage when the query failed.
+function UsageCtx($id, $period = [DateTime]::UtcNow.Date) { $c = New-Object Ctx; $c.Variables.d['usageId'] = $id; $c.Variables.d['usagePeriod'] = $period; return $c }
+foreach ($case in @(@($oid.ToLowerInvariant(), $false), @('svc-beamline-xf12id2', $false), @('Grace.Hopper_1', $false), @('', $true),
+    @('a"b', $true), @('a b', $true), @("a`nb", $true), @("svc-x`n", $true), @(('x' * 129), $true))) {
+    Check ([bool][Pol]::UsageRefused((UsageCtx $case[0])) -eq $case[1]) ('usage: id "{0}" refused: {1}' -f ($case[0] -replace "`n", '\n'), $case[1])
+}
+$q = ([Pol]::UsageQuery((UsageCtx 'svc-x' ([DateTime]'2026-12-27'))) | ConvertFrom-Json).query
+$q31 = ([Pol]::UsageQuery((UsageCtx 'svc-x' ([DateTime]'2026-12-31'))) | ConvertFrom-Json).query
+Check ($q31.Contains('>= datetime(2026-12-01) and TimeGenerated < datetime(2027-01-01)') -and $q31.Contains('sumif(Sum, TimeGenerated >= datetime(2026-12-31))')) 'usage: on the last day of the month the query ends at the new year, not later'
+Check ($q.Contains('| where tostring(Properties["Subscription ID"]) =~ "svc-x"') -and $q.Contains('Name in ("Prompt Tokens", "Completion Tokens")') -and $q.Contains('| where TimeGenerated >= datetime(2026-12-01) and TimeGenerated < datetime(2026-12-28)') -and $q.Contains('sumif(Sum, TimeGenerated >= datetime(2026-12-27))') -and $q.EndsWith('| project Model, Day, Month')) 'usage: the query sums prompt and completion tokens of the caller, today and this month (ending with the fixed day), per model'
+function UsageDataFor($status, $body) {
+    $c = New-Object Ctx
+    if ($null -ne $status) { $r = New-Object IResponse; $r.StatusCode = $status; $r.Body.text = $body; $c.Variables.d['usageQuery'] = $r.psobject.BaseObject }
+    return [string][Pol]::UsageData($c)
+}
+$la = '{"tables":[{"name":"PrimaryResult","columns":[{"name":"Model"},{"name":"Day"},{"name":"Month"}],"rows":[["gpt-5",100.0,2000.0],["claude-opus-5-5",5.0E7,1.2E8],["",1,3]]}]}'
+# ConvertFrom-Json turns a date into a DateTime, so the dates are checked in the JSON text.
+$raw = UsageDataFor 200 $la
+$d = $raw | ConvertFrom-Json
+Check (($d.day -eq 50000101) -and ($d.month -eq 120002003) -and ($d.models.Count -eq 3) -and ($d.models[0].model -eq 'claude-opus-5-5') -and ($d.models[2].model -eq 'unknown') -and ($raw -match '"as_of":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"')) 'usage: rows are summed, sorted by month and a missing model is unknown'
+$many = '{"tables":[{"rows":[' + ((1..60 | ForEach-Object { '["m' + $_ + '",1,' + $_ + ']' }) -join ',') + ']}]}'
+$d = UsageDataFor 200 $many | ConvertFrom-Json
+Check (($d.models.Count -eq 60) -and ($d.month -eq 1830) -and ($d.models[0].model -eq 'm60')) 'usage: every model is listed, so the rows add up to the totals'
+$d = UsageDataFor 200 '{"tables":[{"rows":[]}]}' | ConvertFrom-Json
+Check (($d.day -eq 0) -and ($d.month -eq 0) -and ($d.models.Count -eq 0)) 'usage: no rows is zero use'
+Check (((UsageDataFor $null '') -eq '') -and ((UsageDataFor 403 '{}') -eq '') -and ((UsageDataFor 200 'not json') -eq '')) 'usage: a timeout, a refusal or an unreadable answer gives no usage (not cached)'
+$partial = $la.TrimEnd('}') + ',"error":{"code":"PartialError","message":"There were some errors when processing your query."}}'
+Check ((UsageDataFor 200 $partial) -eq '') 'usage: a partial result (200 with an error) gives no usage (not cached)'
+Check ((UsageDataFor 200 ($la.TrimEnd('}') + ',"error":null}')) -ne '') 'usage: an error property that is null is not an error'
+function UsageAnswerText($data, [switch]$Keyed, $period = [DateTime]::UtcNow.Date) {
+    $c = UsageCtx 'oid-1' $period
+    $c.Variables.d['usageName'] = 'Ada Lovelace'; $c.Variables.d['quotaTier'] = 'premium'
+    $c.Variables.d['quotaDay'] = [long]100000000; $c.Variables.d['quotaMonth'] = [long]1000000000
+    if ($Keyed) { $c.Subscription = New-Object Sub } else { $c.Variables.d['callerType'] = 'app' }
+    if ($null -ne $data) { $c.Variables.d['usageData'] = $data }
+    return [string][Pol]::UsageAnswer($c)
+}
+function UsageAnswer($data, [switch]$Keyed) { return UsageAnswerText $data -Keyed:$Keyed | ConvertFrom-Json }
+$rawAnswer = UsageAnswerText $raw
+$a = $rawAnswer | ConvertFrom-Json
+$next = [DateTime]::UtcNow.Date.AddDays(1).ToString('yyyy-MM-ddTHH:mm:ssZ')
+Check (($a.caller.id -eq 'oid-1') -and ($a.caller.type -eq 'app') -and ($a.tier -eq 'premium') -and ($a.day.limit -eq 100000000) -and ($a.day.used -eq 50000101) -and ($a.month.limit -eq 1000000000) -and ($a.month.used -eq 120002003) -and ($a.models.Count -eq 3) -and $rawAnswer.Contains('"resets": "' + $next + '"') -and ($rawAnswer -match '"resets": "\d{4}-\d\d-01T00:00:00Z"')) 'usage answer: caller, tier, limits, use, models and reset times'
+$a = UsageAnswer $null -Keyed
+Check (($a.caller.type -eq 'key') -and ($a.day.limit -eq 100000000) -and ($null -eq $a.day.used) -and ($null -eq $a.month.used) -and ($null -eq $a.models) -and ($null -eq $a.as_of) -and $a.note.Contains('not available')) 'usage answer: without usage the tier and limits are still given, use is null'
+$a = UsageAnswer ''
+Check (($null -eq $a.day.used) -and ($a.tier -eq 'premium')) 'usage answer: an empty usage record counts as no usage'
+$rawAnswer = UsageAnswerText $raw -period ([DateTime]'2026-12-31')
+Check ($rawAnswer.Contains('"resets": "2027-01-01T00:00:00Z"') -and ([regex]::Matches($rawAnswer, '"resets": "2027-01-01T00:00:00Z"').Count -eq 2)) 'usage answer: the reset times come from the fixed period (31 Dec: both reset on 1 Jan)'
 
 # The address check: the client address the API policy resolves, and the range test on it.
 function Addr($peer, $socket = $null) { $c = New-Object Ctx; $c.Request.IpAddress = $peer; if ($null -ne $socket) { $c.Request.Headers.d['X-Azure-SocketIP'] = $socket }; return [string][Pol]::ClientAddress($c) }

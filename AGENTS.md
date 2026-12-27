@@ -280,17 +280,65 @@ Fetch the keys with
     `/catalog/transcriptions` and `/catalog/routers`. Do **not**
     put `/catalog` in the OpenAPI operation path — that doubles the segment to
     `/catalog/catalog` and produces a 404.
+  - `usage-api` (v2 only) — path `usage`, `GET /usage/me` (operation id
+    `getMyUsage`): the caller's own quota tier, daily and monthly token limits,
+    tokens used today and this month (in total and per model), the reset times
+    and `as_of`. In the user, service and open products, not in the catalog
+    product. No backend is contacted. The policy
+    (`apim_policies/Usage_Policy.xml`) names the caller as the inference
+    policies do (`usageId`), runs the quota tier fragment (a blocked caller gets
+    its 403), limits calls to 10 a minute per caller (`usage:` + usageId), and
+    refuses an id that is not `[A-Za-z0-9._-]{1,128}` with 400, because the id
+    goes into the query. Used is read from `AppMetrics` with `send-request` to
+    the Log Analytics query API (`https://api.loganalytics.io`, the gateway
+    workspace's customer id filled in at `__USAGE_WORKSPACE_ID__`; that id is
+    known only during the deployment, so the policy resource is written in
+    `aifapimv2.bicep` after the `api` module, not inside it: a runtime value
+    passed into the module hides all of its resources from a what-if) with the
+    gateway's managed identity, which holds a conditioned Log Analytics Data
+    Reader on `AppMetrics` only (`usageTableReader`, the
+    `workspace-table-reader` module). The count is the dashboard's quota
+    panels': prompt plus completion tokens since 00:00 UTC of the day and of the
+    month, matched on `Subscription ID`; Claude cache reads and writes are not
+    in it. It is a few minutes behind and is not the counter that enforces the
+    quota, so the answer calls it an estimate. Azure Monitor documents limits on
+    custom metric dimensions (100 values, 1,000 series) past which values are
+    dropped; the same `AppMetrics` rows were reconciled with the gateway log on
+    prod v2 (`aifapim-config` `AGENTS.md`, 2026-12-13: 169,888 calls against
+    169,886 successful POSTs in 30 days), so no loss has been seen. Repeat that
+    check if the number of callers grows a lot. `models` lists every model, so
+    its rows add up to the totals. The result is cached for 60 seconds
+    (`cache-store-value`), keyed by
+    the caller and the UTC day (`usagePeriod`, fixed once per request and also
+    used for the query bounds (start of the month to the end of that day) and
+    the reset times, so a result from before
+    midnight is never shown as the new day's); a failed, refused, partial (HTTP
+    200 with an `error`, such as `PartialError`) or slow query (10 s timeout) is
+    not cached, and the answer
+    is still 200, with the tier and limits and `used`, `models` and `as_of`
+    null. The tier and limits are read on every call, so a tier change shows at
+    once. `usage` is in Front Door's `edgeKnownPaths`. The query goes over the
+    Azure Monitor private link scope of the request body log (main workspace in
+    the scope, query access mode Open). **Verified on v2 dev, 2026-12-27**
+    (person token, no key, through Front Door): APIM accepted the policy; the
+    query reached Log Analytics through the private link with the conditioned
+    role; the cache works (`as_of` unchanged within 60 s); tokens of a model
+    call showed in `day.used` about 2 minutes later, so the figures are up to
+    about 3 minutes behind. The new path in the Front Door known-paths rule took
+    about 8 minutes to apply; until then Front Door answered `/usage` with its
+    own 403 ("The request is blocked."). Checked by
+    `tests/policy/caller-policy-test.ps1`.
 - **Products** (the same on dev and prod). A key's product decides which
   product-level policy applies to it, and a subscription's scope can be changed
   in place (`PATCH` `properties.scope`), keeping its name and key values.
 
   | Product ID | Display name | APIs | Keys | Product policy |
   | --- | --- | --- | --- | --- |
-  | `apimProductName` (`nsls2aifapim`) | NSLS-II AIF APIM | 5 inference + `catalog-api` | people only: one key each, named by the Entra object id | none |
-  | `nsls2aifapim-services-external` | NSLS-II AIF APIM Services (external) | 5 inference + `catalog-api` | services (`svc-...`) | none |
-  | `nsls2aifapim-services-internal` | NSLS-II AIF APIM Services (internal) | 5 inference + `catalog-api` | on-site services | `ip-filter`: the NSLS-II NAT pool `130.199.137.0/28` |
+  | `apimProductName` (`nsls2aifapim`) | NSLS-II AIF APIM | 5 inference + `catalog-api` + `usage-api` (v2) | people only: one key each, named by the Entra object id | none |
+  | `nsls2aifapim-services-external` | NSLS-II AIF APIM Services (external) | 5 inference + `catalog-api` + `usage-api` (v2) | services (`svc-...`) | none |
+  | `nsls2aifapim-services-internal` | NSLS-II AIF APIM Services (internal) | 5 inference + `catalog-api` + `usage-api` (v2) | on-site services | `ip-filter`: the NSLS-II NAT pool `130.199.137.0/28` |
   | `aifapim-catalog` | NSLS-II AIF APIM Services (catalog poller) | `catalog-api` | `svc-catalog-poller` | none |
-  | the `open: true` entry of `serviceProducts` (at most one) | set in the parameter file | 5 inference + `catalog-api` | none: callers send an Entra token, no key | `Product_EntraOpen_Policy.xml`: the only access check |
+  | the `open: true` entry of `serviceProducts` (at most one) | set in the parameter file | 5 inference + `catalog-api` + `usage-api` (v2) | none: callers send an Entra token, no key | `Product_EntraOpen_Policy.xml`: the only access check |
 
   The service products come from the `serviceProducts` parameter (each
   `{ name, displayName, description, allowedClientIps?, entraAuth? }`), written
@@ -721,6 +769,20 @@ Fetch the keys with
     that a named value change applies without a deployment and how long it
     takes, and the text a blocked key and a refused quota show in Claude Code,
     opencode and Codex.
+  - **Quota headers.** On the three LLM APIs, every response the quota was
+    counted for carries `x-aifapim-quota-tier`, `x-aifapim-quota-day-limit`
+    and `x-aifapim-quota-month-limit` (tokens; set in `<outbound>` when the
+    inbound variable `quotaCounted` exists, so not on image or audio routes).
+    Verified on v2 dev, 2026-12-27, on all three APIs, a streamed Anthropic
+    response included, through Front Door. No token limit element sends a
+    header of its own: the per-minute limit (10 million, never reached) no
+    longer sends `consumed-tokens` and `remaining-tokens`, and
+    `remaining-quota-tokens-header-name` on the quota elements sent nothing on
+    dev, with `estimate-prompt-tokens` false (`APIM_V2_MIGRATION.md`) or true
+    (2026-12-27, all three APIs; Microsoft says the estimate may be missing
+    until usage nears the quota), so it is not used. A 403 for a used-up quota
+    comes from `<on-error>` and has none of these headers; its body names the
+    tier and limits. `GET /usage/me` (above) gives the used tokens.
   - **The tier lists are kept by a timer function** (`quotaSync`,
     `modules/quota-sync.bicep`; the code is `quota-sync-function/` in
     `aifapim-config`). It runs every 10 minutes as the user-assigned identity
@@ -956,6 +1018,7 @@ apim_policies/                  # APIM policy XML (loaded inline via loadTextCon
                                 #   BlackForestLabs_Policy-...MultiRegion.xml  (FLUX.2-pro provider route)
                                 #   MAI_Image_Policy-...Retry.xml  (MAI image routes; one backend)
                                 #   Catalog_Policy.xml  (return-response; no backend)
+                                #   Usage_Policy.xml  (GET /usage/me: tier, limits, usage from Log Analytics; v2 only)
 api_definitions/                # OpenAPI specs (loaded inline via loadTextContent):
                                 #   AzureOpenAI_inference_2024-10-21.yaml  (root API; vendored from azure-rest-api-specs)
                                 #   AzureOpenAI_v1_Messages_OpenAPI.json   (v1 Messages API)
@@ -963,6 +1026,7 @@ api_definitions/                # OpenAPI specs (loaded inline via loadTextConte
                                 #   BlackForestLabs_OpenAPI.json           (POST /flux-2-pro; Black Forest Labs route)
                                 #   MAI_Image_OpenAPI.json                 (POST /images/generations and /images/edits)
                                 #   Catalog_OpenAPI.json                   (GET /catalog, /catalog/images, /catalog/embeddings and /catalog/transcriptions; static model lists)
+                                #   Usage_OpenAPI.json                     (GET /usage/me; the caller's quota and usage)
 ```
 
 ## Policies and API specs are loaded inline
@@ -1306,8 +1370,16 @@ python examples/test-apim.py
    # Verify the catalog key cannot call inference (must return 401):
    curl -sS "https://$AIFAPIM_HOST/openai/v1/models" \
      -H "x-api-key: $CATALOG_KEY"
+
+   # v2: the caller's own quota and usage, and the quota headers of a model call
+   curl -sS "https://$AIFAPIM_HOST/usage/me" -H "x-api-key: $AIFAPIM_API_KEY" | jq
+   curl -sS -D - -o /dev/null "https://$AIFAPIM_HOST/openai/v1/responses" \
+     -H "x-api-key: $AIFAPIM_API_KEY" -H 'Content-Type: application/json' \
+     -d '{"model":"gpt-4.1-mini","input":"hi"}' | grep -i '^x-aifapim-quota'
    ```
 
+   `/usage/me` must return 200 with the key's tier and limits and a number
+   (not null) in `day.used`; null means the Log Analytics query failed.
    The inference listing routes must return 200 with a non-empty `data` array.
    `/catalog/chat` (and the deprecated `/catalog`) must return 200 with a
    non-empty JSON array of model objects.

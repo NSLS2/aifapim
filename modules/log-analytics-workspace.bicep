@@ -42,3 +42,4 @@ resource llmLogTable 'Microsoft.OperationalInsights/workspaces/tables@2026-03-01
 
 output id string = logAnalyticcsWorkspace.id
 output name string = logAnalyticcsWorkspace.name
+output customerId string = logAnalyticcsWorkspace.properties.customerId

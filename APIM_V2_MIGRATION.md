@@ -950,8 +950,10 @@ step if this happens again.
   against Classic prod and v2 prod on 1 December: the job's key at 847 million,
   the next key at 59 million, nothing on v2.
 - No remaining-quota header is sent: `remaining-quota-tokens-header-name`
-  produced none on any API (tested on dev with `estimate-prompt-tokens` false),
-  so the 403 message does not refer to one.
+  produced none on any API on dev, with `estimate-prompt-tokens` false and again
+  (2026-12-27) with it true, so the 403 message does not refer to one. Responses
+  carry the tier and limits (`x-aifapim-quota-*`) instead, and `GET /usage/me`
+  gives the used tokens.
 - `tests/policy/caller-policy-test.ps1` checks that the three policies hold the
   same two counters in the right place and that the service-level policy builds
   the message after the event.
