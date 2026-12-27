@@ -1,0 +1,149 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "AIFAPIM Usage API",
+    "description": "Returns the caller's own quota tier, daily and monthly token limits and the tokens used so far. Usage comes from the gateway's token metrics and is a few minutes behind; the gateway's own counter enforces the limits.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/me": {
+      "get": {
+        "operationId": "getMyUsage",
+        "summary": "The caller's quota tier, limits and token usage",
+        "description": "Used is prompt plus completion tokens since 00:00 UTC of the day and of the month, per model and in total. When usage cannot be read, used, models and as_of are null and the tier and limits are still returned. Limited to 10 calls a minute per caller; usage is cached for 60 seconds.",
+        "responses": {
+          "200": {
+            "description": "Quota and usage of the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "caller",
+                    "tier",
+                    "day",
+                    "month",
+                    "models",
+                    "as_of",
+                    "note"
+                  ],
+                  "properties": {
+                    "caller": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Subscription id of a key, or the Entra object id of a token."
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "key",
+                            "user",
+                            "app"
+                          ]
+                        }
+                      }
+                    },
+                    "tier": {
+                      "type": "string"
+                    },
+                    "day": {
+                      "$ref": "#/components/schemas/Period"
+                    },
+                    "month": {
+                      "$ref": "#/components/schemas/Period"
+                    },
+                    "models": {
+                      "type": "array",
+                      "nullable": true,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "model": {
+                            "type": "string"
+                          },
+                          "day": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "month": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        }
+                      }
+                    },
+                    "as_of": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true,
+                      "description": "When the usage was read."
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The caller's name cannot be looked up"
+          },
+          "429": {
+            "description": "More than 10 calls in a minute"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Period": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Token limit of the caller's tier."
+          },
+          "used": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "resets": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "apiKeyHeader": {
+        "type": "apiKey",
+        "name": "x-api-key",
+        "in": "header",
+        "description": "Subscription key issued by the gateway."
+      },
+      "entraToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Microsoft Entra ID access token for the gateway API. Without a subscription key it is the only credential (the open product); a service product with Entra authentication requires it together with the key."
+      }
+    }
+  },
+  "security": [
+    {
+      "apiKeyHeader": []
+    },
+    {
+      "entraToken": []
+    }
+  ]
+}

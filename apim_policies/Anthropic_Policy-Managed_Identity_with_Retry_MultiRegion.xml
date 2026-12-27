@@ -61,9 +61,11 @@
              counters in every API policy, with the limits of the caller's tier (QuotaTiers_Fragment.xml). An
              exhausted quota answers 403, not 429; the service-level policy turns that into a readable
              message. Counted per gateway. Kept before the request log, so a refused request is not
-             stored. -->
-        <llm-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaDay&quot;])" token-quota-period="Daily" estimate-prompt-tokens="true" />
-        <llm-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaMonth&quot;])" token-quota-period="Monthly" estimate-prompt-tokens="true" />
+             stored. The remaining headers are Microsoft's estimate: missing or high until the quota
+             is nearly used. quotaCounted makes outbound add the tier and limit headers. -->
+        <llm-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaDay&quot;])" token-quota-period="Daily" estimate-prompt-tokens="true" remaining-quota-tokens-header-name="x-aifapim-quota-day-remaining" />
+        <llm-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaMonth&quot;])" token-quota-period="Monthly" estimate-prompt-tokens="true" remaining-quota-tokens-header-name="x-aifapim-quota-month-remaining" />
+        <set-variable name="quotaCounted" value="@(true)" />
         <!-- __REQUEST_LOG__ -->
         <!-- __MODEL_ALIASES__ -->
         <!-- __CLAUDE_AUTO__ -->
@@ -77,7 +79,7 @@
             var model = (string)context.Variables.GetValueOrDefault(&quot;aliasModel&quot;, (string)context.Variables.GetValueOrDefault(&quot;requestModel&quot;, &quot;&quot;));
             return model.Length &gt; 0 &amp;&amp; &quot;__SECONDARY_MODELS__&quot;.Contains(&quot;|&quot; + model + &quot;|&quot;);
         }" />
-        <llm-token-limit tokens-per-minute="10000000" counter-key="@((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" estimate-prompt-tokens="true" tokens-consumed-header-name="consumed-tokens" remaining-tokens-header-name="remaining-tokens" />
+        <llm-token-limit tokens-per-minute="10000000" counter-key="@((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" estimate-prompt-tokens="true" />
         <!-- Emit token metrics with explicit dimensions under the APIM
              custom-metric namespace (substituted at deploy time by aifapim.bicep
              from the apimProductName parameter). This policy attaches dimensions
@@ -120,6 +122,20 @@
     </backend>
     <outbound>
         <base />
+        <!-- The caller's quota tier and its limits in tokens, on every response the quota was counted for. -->
+        <choose>
+            <when condition="@(context.Variables.ContainsKey(&quot;quotaCounted&quot;))">
+                <set-header name="x-aifapim-quota-tier" exists-action="override">
+                    <value>@((string)context.Variables[&quot;quotaTier&quot;])</value>
+                </set-header>
+                <set-header name="x-aifapim-quota-day-limit" exists-action="override">
+                    <value>@(((long)context.Variables[&quot;quotaDay&quot;]).ToString())</value>
+                </set-header>
+                <set-header name="x-aifapim-quota-month-limit" exists-action="override">
+                    <value>@(((long)context.Variables[&quot;quotaMonth&quot;]).ToString())</value>
+                </set-header>
+            </when>
+        </choose>
         <!-- Set only when the request asked for claude-auto (see the claudeAuto
              parameter): the model and the tier that were chosen. -->
         <choose>

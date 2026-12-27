@@ -1,7 +1,7 @@
 @description('Name of the Log Analytics workspace, in this resource group.')
 param workspaceName string
 
-@description('Object id of the principal that reads the tables (the Grafana app).')
+@description('Object id of the principal that reads the tables (the Grafana app, or the gateway identity for GET /usage/me).')
 param principalId string
 
 @description('Tables the principal may read: what the Grafana dashboards query. AppTraces is the gateway usage trace (caller, model, tool, quota tier), which My AI gateway usage reads for the tier and limits; it holds no address or prompt. The prompts and answers table, ApiManagementGatewayLlmLog, is not in it.')

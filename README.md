@@ -469,6 +469,7 @@ apim_policies/
   BlackForestLabs_Policy-Managed_Identity_with_Retry_MultiRegion.xml  # FLUX.2-pro provider route with failover
   MAI_Image_Policy-Managed_Identity_with_Retry.xml  # MAI image routes, one backend
   Catalog_Policy.xml                                             # Static return-response; no backend
+  Usage_Policy.xml                                               # GET /usage/me: the caller's quota and usage (v2)
 api_definitions/
   AzureOpenAI_inference_2024-10-21.yaml  # AOAI data-plane inference spec; vendored from azure-rest-api-specs
   AzureOpenAI_v1_Messages_OpenAPI.json   # AOAI v1 Messages OpenAPI spec imported into APIM
@@ -476,6 +477,7 @@ api_definitions/
   BlackForestLabs_OpenAPI.json           # FLUX.2-pro (Black Forest Labs route) OpenAPI spec
   MAI_Image_OpenAPI.json                 # MAI image OpenAPI spec
   Catalog_OpenAPI.json                   # GET /catalog/chat (and deprecated /catalog), /catalog/images, /catalog/embeddings and /catalog/transcriptions static model lists
+  Usage_OpenAPI.json                     # GET /usage/me
 examples/
   test-apim.py                  # Smoke-test against APIM using a subscription key
   opencode.json                 # Ready-to-use OpenCode configuration
@@ -524,6 +526,18 @@ The **catalog** policy (`Catalog_Policy.xml`) uses `<return-response>` in
 token metrics do not apply. The catalog JSON body is baked in at deploy time
 via the `__CATALOG_JSON__` sentinel (XML-escaped by `aifapim.bicep`; the
 sentinel must appear only in `<set-body>`, never in a comment).
+
+**Quota and usage for the caller (v2).** Responses of the three LLM APIs carry
+the caller's quota tier and token limits (`x-aifapim-quota-tier`,
+`x-aifapim-quota-day-limit`, `x-aifapim-quota-month-limit`) and API
+Management's estimate of the tokens left (`x-aifapim-quota-day-remaining`,
+`x-aifapim-quota-month-remaining`; it may be missing and reads high until the
+quota is nearly used). `GET /usage/me` (`Usage_Policy.xml`) returns the tier,
+the limits and the tokens used today and this month, in total and per model,
+read from the token metrics in Log Analytics with the gateway's managed
+identity (which may read the `AppMetrics` table only) and cached for 60
+seconds. The figures are a few minutes behind; the gateway's own counter
+enforces the limits.
 
 ### Authentication model
 

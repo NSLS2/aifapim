@@ -368,6 +368,11 @@ var routerCatalogJsonXml = replace(replace(replace(routerCatalogJson, '&', '&amp
 var imageCatalogJsonXml = replace(replace(replace(imageCatalogJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')
 var catalogApiXml = replace(replace(replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Catalog_Policy.xml')), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), '__ROUTER_CATALOG_JSON__', routerCatalogJsonXml), '__TRANSCRIPTION_CATALOG_JSON__', transcriptionCatalogJsonXml), '__EMBEDDING_CATALOG_JSON__', embeddingCatalogJsonXml), '__IMAGE_CATALOG_JSON__', imageCatalogJsonXml), '__CATALOG_JSON__', catalogJsonXml)
 
+// Usage API policy: GET /usage/me answers from the policy. The quota tier fragment gives the tier and
+// limits; usage is read from the gateway workspace (__USAGE_WORKSPACE_ID__) with the gateway identity.
+var usageApiPath = 'usage'
+var usageApiXml = replace(replace(replace(v2Policy(loadTextContent('apim_policies/Usage_Policy.xml')), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), quotaTierMarker, quotaTiersXml), '__USAGE_WORKSPACE_ID__', logAnalyticsWorkspace.outputs.customerId)
+
 // Azure OpenAI data-plane inference spec is pinned locally so deployments are
 // deterministic and do not depend on github.com being reachable at deploy time.
 // Source: https://github.com/Azure/azure-rest-api-specs/blob/main/specification/cognitiveservices/data-plane/AzureOpenAI/inference/stable/2024-10-21/inference.yaml
@@ -405,6 +410,7 @@ var edgeKnownPaths = [
   bflApiPath
   maiApiPath
   catalogApiPath
+  usageApiPath
   'deployments'
   'models'
   'status-0123456789abcdef'
@@ -600,6 +606,16 @@ module grafanaTableReader 'modules/workspace-table-reader.bicep' = if (!empty(gr
   dependsOn: [
     logAnalyticsWorkspace
   ]
+}
+
+// The gateway identity reads the token metrics for GET /usage/me, and no other table.
+module usageTableReader 'modules/workspace-table-reader.bicep' = {
+  name: 'usage-table-reader'
+  params: {
+    workspaceName: logAnalyticsName
+    principalId: apiManagement.outputs.apiManagementIdentityPrincipalId
+    tableNames: [ 'AppMetrics' ]
+  }
 }
 
 module applicationInsights 'modules/app-insights.bicep' = {
@@ -873,6 +889,9 @@ module api 'modules/api.bicep' = {
     catalogProductDisplayName: catalogProductDisplayName
     catalogProductDescription: catalogProductDescription
     serviceProducts: serviceProductsResolved
+    usageApiXml: usageApiXml
+    usageApiPath: usageApiPath
+    usageOpenApiSpec: loadTextContent('api_definitions/Usage_OpenAPI.json')
   }
 }
 

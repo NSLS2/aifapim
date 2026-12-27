@@ -146,11 +146,14 @@
              counters in every API policy, with the limits of the caller's tier (QuotaTiers_Fragment.xml). An
              exhausted quota answers 403, not 429; the service-level policy turns that into a readable
              message. Counted per gateway. Kept before the request log, so a refused request is not
-             stored. Not for images or audio, which carry no tokens. -->
+             stored. Not for images or audio, which carry no tokens. The remaining headers are
+             Microsoft's estimate: missing or high until the quota is nearly used. quotaCounted makes
+             outbound add the tier and limit headers. -->
         <choose>
             <when condition="@(!context.Request.Url.Path.Contains(&quot;/images/&quot;))">
-                <llm-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaDay&quot;])" token-quota-period="Daily" estimate-prompt-tokens="true" />
-                <llm-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaMonth&quot;])" token-quota-period="Monthly" estimate-prompt-tokens="true" />
+                <llm-token-limit counter-key="@(&quot;day:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaDay&quot;])" token-quota-period="Daily" estimate-prompt-tokens="true" remaining-quota-tokens-header-name="x-aifapim-quota-day-remaining" />
+                <llm-token-limit counter-key="@(&quot;month:&quot; + (string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" token-quota="@((long)context.Variables[&quot;quotaMonth&quot;])" token-quota-period="Monthly" estimate-prompt-tokens="true" remaining-quota-tokens-header-name="x-aifapim-quota-month-remaining" />
+                <set-variable name="quotaCounted" value="@(true)" />
             </when>
         </choose>
         <!-- __REQUEST_LOG__ -->
@@ -188,7 +191,7 @@
              Image requests are counted in outbound. -->
         <choose>
             <when condition="@(!context.Variables.GetValueOrDefault&lt;bool&gt;(&quot;isImageRequest&quot;, false))">
-        <llm-token-limit tokens-per-minute="10000000" counter-key="@((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" estimate-prompt-tokens="true" tokens-consumed-header-name="consumed-tokens" remaining-tokens-header-name="remaining-tokens" />
+        <llm-token-limit tokens-per-minute="10000000" counter-key="@((string)context.Variables.GetValueOrDefault(&quot;usageId&quot;, &quot;&quot;))" estimate-prompt-tokens="true" />
         <!-- Emit token metrics under a custom namespace, parallel to the
              Anthropic policy. Captures the Model dimension explicitly so that
              per-model token accounting is reliable in App Insights regardless
@@ -224,6 +227,20 @@
     </backend>
     <outbound>
         <base />
+        <!-- The caller's quota tier and its limits in tokens, on every response the quota was counted for. -->
+        <choose>
+            <when condition="@(context.Variables.ContainsKey(&quot;quotaCounted&quot;))">
+                <set-header name="x-aifapim-quota-tier" exists-action="override">
+                    <value>@((string)context.Variables[&quot;quotaTier&quot;])</value>
+                </set-header>
+                <set-header name="x-aifapim-quota-day-limit" exists-action="override">
+                    <value>@(((long)context.Variables[&quot;quotaDay&quot;]).ToString())</value>
+                </set-header>
+                <set-header name="x-aifapim-quota-month-limit" exists-action="override">
+                    <value>@(((long)context.Variables[&quot;quotaMonth&quot;]).ToString())</value>
+                </set-header>
+            </when>
+        </choose>
         <!-- Count generated images per model. Successful image requests only;
              the value is the number of images in the response data. -->
         <choose>
