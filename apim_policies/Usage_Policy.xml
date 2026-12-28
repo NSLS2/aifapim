@@ -98,6 +98,8 @@
                 var models = new List&lt;JObject&gt;();
                 for (int m = 0; m &lt; names.Count; m++) {
                     var a = sums[m];
+                    if (a[0] &lt; 0) { a[0] = 0; }
+                    if (a[4] &lt; 0) { a[4] = 0; }
                     var e = new JObject();
                     var td = new JObject();
                     var tm = new JObject();
@@ -113,7 +115,7 @@
                     e[&quot;tokens_day&quot;] = td;
                     e[&quot;tokens_month&quot;] = tm;
                     var p = prices[names[m]];
-                    if (p == null) {
+                    if (p == null || p[&quot;input&quot;] == null || p[&quot;cache_read&quot;] == null || p[&quot;cache_write&quot;] == null || p[&quot;output&quot;] == null) {
                         e[&quot;cost_day&quot;] = JValue.CreateNull();
                         e[&quot;cost_month&quot;] = JValue.CreateNull();
                         if ((long)e[&quot;month&quot;] &gt; 0) { unpriced++; }

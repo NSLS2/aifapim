@@ -249,7 +249,8 @@ $tierText = $tierText.Replace('__USAGE_TRACE__', '')
 # The prices as the bicep puts them in: the quotes are apostrophes. Pretty-printed, to show that line breaks do not matter.
 $testPrices = (@{ models = [ordered]@{
     'gpt-5' = [ordered]@{ input = 2.0; cache_read = 0.5; cache_write = 0; output = 10.0 }
-    'claude-opus-5-5' = [ordered]@{ input = 4.4; cache_read = 0.22; cache_write = 5.5; output = 22.0 } } } | ConvertTo-Json -Depth 5).Replace('"', "'")
+    'claude-opus-5-5' = [ordered]@{ input = 4.4; cache_read = 0.22; cache_write = 5.5; output = 22.0 }
+    'partial' = [ordered]@{ input = 1.0; output = 2.0 } } } | ConvertTo-Json -Depth 5).Replace('"', "'")
 [xml]$usageXml = $usageText.Replace('__USAGE_PRICES__', $testPrices)
 function ExprCode($v) {
     $v = $v.Trim()
@@ -625,6 +626,11 @@ $unk = $d.models | Where-Object model -eq 'unknown'
 Check (($null -eq $unk.cost_day) -and ($null -eq $unk.cost_month) -and ($unk.month -eq 30)) 'usage: a model with no price has a null cost and still has its tokens'
 $d = UsageDataFor 200 '{"tables":[{"rows":[["gpt-5","azure-openai-v1-messages-api","Prompt Tokens",1000000,1000000]]}]}' | ConvertFrom-Json
 Check (($d.models[0].cost_day -eq 2) -and ($d.cost.unpriced_models -eq 0)) 'usage: costs are rounded to the cent, and a model with only input is priced at the input price'
+$d = UsageDataFor 200 ('{"tables":[{"rows":[' + ((Row 'gpt-5' $oa 'Prompt Tokens' 100 100), (Row 'gpt-5' $oa 'Prompt Cached Tokens' 500 500) -join ',') + ']}]}') | ConvertFrom-Json
+Check (($d.tokens_day.input -eq 0) -and ($d.tokens_day.cache_read -eq 500) -and ($d.day -eq 500) -and ($d.cost.day -ge 0)) 'usage: more cached than prompt tokens gives zero input, never a negative one'
+$d = UsageDataFor 200 ('{"tables":[{"rows":[' + ((Row 'partial' $oa 'Prompt Tokens' 1000000 1000000), (Row 'gpt-5' $oa 'Prompt Tokens' 1000000 1000000) -join ',') + ']}]}') | ConvertFrom-Json
+$partial = $d.models | Where-Object model -eq 'partial'; $five = $d.models | Where-Object model -eq 'gpt-5'
+Check (($null -eq $partial.cost_day) -and ($d.cost.unpriced_models -eq 1) -and ($five.cost_day -eq 2) -and ($d.day -eq 2000000)) 'usage: a price entry with a missing price is unpriced, and the other models and the token counts are still returned'
 $many = '{"tables":[{"rows":[' + ((1..60 | ForEach-Object { Row ('m' + $_) $oa 'Prompt Tokens' 1 $_ }) -join ',') + ']}]}'
 $d = UsageDataFor 200 $many | ConvertFrom-Json
 Check (($d.models.Count -eq 60) -and ($d.month -eq 1830) -and ($d.models[0].model -eq 'm60')) 'usage: every model is listed, so the rows add up to the totals'

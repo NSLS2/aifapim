@@ -321,16 +321,20 @@ Fetch the keys with
     stays out of the totals, and is counted in `unpriced_models` when it was
     used this month. Not in the cost: long-context surcharges, 1-hour cache
     writes (priced as 5-minute writes), the Haiku 5.5 price above 100,000
-    prompt tokens, discounts. The prices are applied when the result is read
-    from Log Analytics, so a price change shows within a minute of a deployment
-    and is applied to the whole month, not to the day it took effect. Azure
-    Monitor documents limits on custom metric dimensions (100 values, 1,000
-    series) past which values are dropped; the same `AppMetrics` rows were
-    reconciled with the gateway log on prod v2 (`aifapim-config` `AGENTS.md`,
-    2026-12-13: 169,888 calls against 169,886 successful POSTs in 30 days), so
-    no loss has been seen. Repeat that check if the number of callers grows a
-    lot. `models` lists every model, so its rows add up to the totals. The
-    result is cached for 60 seconds (`cache-store-value`), keyed by
+    prompt tokens, discounts. The `Model` dimension of a request sent to a
+    `modelAliases` name is the requested name, so such usage (today
+    `claude-haiku-4-5`) is unpriced unless the table has an entry under that
+    name. Input is never negative (cached above prompt is cut to zero), and a
+    price entry with a missing price counts as unpriced. The prices are applied
+    when the result is read from Log Analytics, so a price change shows within a
+    minute of a deployment and is applied to the whole month, not to the day it
+    took effect. Azure Monitor documents limits on custom metric dimensions (100
+    values, 1,000 series) past which values are dropped; the same `AppMetrics`
+    rows were reconciled with the gateway log on prod v2 (`aifapim-config`
+    `AGENTS.md`, 2026-12-13: 169,888 calls against 169,886 successful POSTs in
+    30 days), so no loss has been seen. Repeat that check if the number of
+    callers grows a lot. `models` lists every model, so its rows add up to the
+    totals. The result is cached for 60 seconds (`cache-store-value`), keyed by
     the caller and the UTC day (`usagePeriod`, fixed once per request and also
     used for the query bounds (start of the month to the end of that day) and
     the reset times, so a result from before

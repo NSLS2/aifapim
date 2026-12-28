@@ -169,7 +169,12 @@
             "format": "date-time"
           },
           "tokens": {
-            "$ref": "#/components/schemas/Tokens"
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Tokens"
+              }
+            ]
           }
         }
       },
