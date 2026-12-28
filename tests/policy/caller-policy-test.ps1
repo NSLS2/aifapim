@@ -130,7 +130,7 @@ $usageComments = ([regex]::Matches($usageText.Replace('<!-- __QUOTA_TIER__ -->',
 Check (-not ($usageComments -match '__[A-Z_]+__')) 'Usage_Policy.xml: no placeholder in a comment other than the tier marker'
 $v2Text = Get-Content -Raw (Join-Path $PolicyDir '../aifapimv2.bicep')
 Check ($v2Text.Contains("'__USAGE_WORKSPACE_ID__', logAnalyticsWorkspace.outputs.customerId") -and $v2Text.Contains("quotaTierMarker, quotaTiersXml), '__USAGE_WORKSPACE_ID__'")) 'aifapimv2.bicep fills in the tier fragment and the workspace in the usage policy'
-Check (([regex]::Matches($usageText, '__USAGE_PRICES__').Count -eq 1) -and $v2Text.Contains("'__USAGE_PRICES__', usagePricesXml)") -and $v2Text.Contains("replace(usagePricesJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '`"', '\'')")) 'aifapim: the usage policy gets the price table once, XML-escaped with the quotes as apostrophes'
+Check (([regex]::Matches($usageText, '__USAGE_PRICES__').Count -eq 1) -and $v2Text.Contains("'__USAGE_PRICES__', usagePricesXml)") -and $v2Text.Contains("var usagePricesXml = base64(usagePricesJson)")) 'aifapim: the usage policy gets the price table once, as base64'
 Check ($v2Text -match "(?s)module usageTableReader 'modules/workspace-table-reader\.bicep'.*?principalId: apiManagement\.outputs\.apiManagementIdentityPrincipalId\s*tableNames: \[ 'AppMetrics' \]") 'aifapimv2.bicep: the gateway identity may read AppMetrics only'
 
 $global = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
@@ -246,12 +246,14 @@ $tierText = $tierText.Replace('__QUOTA_DAY_CASES__', (& $cases 0)).Replace('__QU
 $tierText = $tierText.Replace('__USAGE_TRACE__', '')
 [xml]$tiers = '<r>' + $tierText + '</r>'
 [xml]$globalXml = Get-Content -Raw (Join-Path $PolicyDir 'Global_Policy.xml')
-# The prices as the bicep puts them in: the quotes are apostrophes. Pretty-printed, to show that line breaks do not matter.
+# The prices as the bicep puts them in: base64 of the JSON text, so a quote, an apostrophe or an XML character in a value is harmless.
 $testPrices = (@{ models = [ordered]@{
     'gpt-5' = [ordered]@{ input = 2.0; cache_read = 0.5; cache_write = 0; output = 10.0 }
     'claude-opus-5-5' = [ordered]@{ input = 4.4; cache_read = 0.22; cache_write = 5.5; output = 22.0 }
-    'partial' = [ordered]@{ input = 1.0; output = 2.0 } } } | ConvertTo-Json -Depth 5).Replace('"', "'")
-[xml]$usageXml = $usageText.Replace('__USAGE_PRICES__', $testPrices)
+    'partial' = [ordered]@{ input = 1.0; output = 2.0 }
+    'nullrate' = [ordered]@{ input = 1.0; cache_read = $null; cache_write = 0; output = 2.0 }
+    'tricky' = [ordered]@{ input = 1.0; cache_read = 1.0; cache_write = 1.0; output = 1.0; note = 'Anthropic''s <price> & "more"' } } } | ConvertTo-Json -Depth 5)
+[xml]$usageXml = $usageText.Replace('__USAGE_PRICES__', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($testPrices)))
 function ExprCode($v) {
     $v = $v.Trim()
     if ($v.StartsWith('@{') -and $v.EndsWith('}')) { return $v.Substring(2, $v.Length - 3) }
@@ -283,7 +285,7 @@ $checkXml = [regex]::Match($bicepText, "func clientCheckXml\(numbers string\) st
 $addrValue = ([xml]$addrXml).DocumentElement.GetAttribute('value').Trim()
 $checkCond = ([xml]$checkXml).SelectSingleNode('//when').GetAttribute('condition').Trim()
 $code = @"
-using System; using System.Collections.Generic; using System.Text.RegularExpressions; using System.Linq; using Newtonsoft.Json.Linq;
+using System; using System.Collections.Generic; using System.Text; using System.Text.RegularExpressions; using System.Linq; using Newtonsoft.Json.Linq;
 public class Hdrs { public Dictionary<string,string> d = new Dictionary<string,string>(); public string GetValueOrDefault(string k, string def){ return d.ContainsKey(k)? d[k]:def; } }
 public class Bdy { public string text = ""; public T As<T>(bool preserveContent = false) { if (typeof(T)==typeof(JObject)) return (T)(object)JObject.Parse(text); if (typeof(T)==typeof(byte[])) return (T)(object)System.Text.Encoding.UTF8.GetBytes(text); throw new Exception("type"); } }
 public class UrlInfo { public string Path = "/"; }
@@ -628,9 +630,11 @@ $d = UsageDataFor 200 '{"tables":[{"rows":[["gpt-5","azure-openai-v1-messages-ap
 Check (($d.models[0].cost_day -eq 2) -and ($d.cost.unpriced_models -eq 0)) 'usage: costs are rounded to the cent, and a model with only input is priced at the input price'
 $d = UsageDataFor 200 ('{"tables":[{"rows":[' + ((Row 'gpt-5' $oa 'Prompt Tokens' 100 100), (Row 'gpt-5' $oa 'Prompt Cached Tokens' 500 500) -join ',') + ']}]}') | ConvertFrom-Json
 Check (($d.tokens_day.input -eq 0) -and ($d.tokens_day.cache_read -eq 500) -and ($d.day -eq 500) -and ($d.cost.day -ge 0)) 'usage: more cached than prompt tokens gives zero input, never a negative one'
-$d = UsageDataFor 200 ('{"tables":[{"rows":[' + ((Row 'partial' $oa 'Prompt Tokens' 1000000 1000000), (Row 'gpt-5' $oa 'Prompt Tokens' 1000000 1000000) -join ',') + ']}]}') | ConvertFrom-Json
-$partial = $d.models | Where-Object model -eq 'partial'; $five = $d.models | Where-Object model -eq 'gpt-5'
-Check (($null -eq $partial.cost_day) -and ($d.cost.unpriced_models -eq 1) -and ($five.cost_day -eq 2) -and ($d.day -eq 2000000)) 'usage: a price entry with a missing price is unpriced, and the other models and the token counts are still returned'
+$d = UsageDataFor 200 ('{"tables":[{"rows":[' + ((Row 'partial' $oa 'Prompt Tokens' 1000000 1000000), (Row 'nullrate' $oa 'Prompt Tokens' 1000000 1000000), (Row 'gpt-5' $oa 'Prompt Tokens' 1000000 1000000) -join ',') + ']}]}') | ConvertFrom-Json
+$partial = $d.models | Where-Object model -eq 'partial'; $nullrate = $d.models | Where-Object model -eq 'nullrate'; $five = $d.models | Where-Object model -eq 'gpt-5'
+Check (($null -eq $partial.cost_day) -and ($null -eq $nullrate.cost_day) -and ($d.cost.unpriced_models -eq 2) -and ($five.cost_day -eq 2) -and ($d.day -eq 3000000)) 'usage: a price entry with a missing or null price is unpriced, and the other models and the token counts are still returned'
+$d = UsageDataFor 200 ('{"tables":[{"rows":[' + (Row 'tricky' $oa 'Prompt Tokens' 1000000 1000000) + ']}]}') | ConvertFrom-Json
+Check (($d.models[0].cost_day -eq 1) -and ($d.cost.unpriced_models -eq 0)) 'usage: a price table with an apostrophe, quotes and XML characters in a value still prices (base64)'
 $many = '{"tables":[{"rows":[' + ((1..60 | ForEach-Object { Row ('m' + $_) $oa 'Prompt Tokens' 1 $_ }) -join ',') + ']}]}'
 $d = UsageDataFor 200 $many | ConvertFrom-Json
 Check (($d.models.Count -eq 60) -and ($d.month -eq 1830) -and ($d.models[0].model -eq 'm60')) 'usage: every model is listed, so the rows add up to the totals'

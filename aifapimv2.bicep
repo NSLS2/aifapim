@@ -374,10 +374,8 @@ var catalogApiXml = replace(replace(replace(replace(replace(replace(v2Policy(loa
 // Usage API policy: GET /usage/me answers from the policy. The quota tier fragment gives the tier and
 // limits; usage is read from the gateway workspace (__USAGE_WORKSPACE_ID__) with the gateway identity.
 var usageApiPath = 'usage'
-// The prices sit in a C# string inside an XML attribute: ' replaces the quotes (Newtonsoft reads it), the XML
-// characters are escaped, and the line breaks become spaces when the attribute is read. price-table.json holds
-// none of those characters in a value (a test in aifapim-config checks it).
-var usagePricesXml = replace(replace(replace(replace(usagePricesJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '\'')
+// The prices go into the policy as base64 and are decoded there, so any JSON text survives the XML attribute.
+var usagePricesXml = base64(usagePricesJson)
 var usageApiXml = replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Usage_Policy.xml')), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), quotaTierMarker, quotaTiersXml), '__USAGE_WORKSPACE_ID__', logAnalyticsWorkspace.outputs.customerId), '__USAGE_PRICES__', usagePricesXml)
 
 // Azure OpenAI data-plane inference spec is pinned locally so deployments are

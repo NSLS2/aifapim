@@ -315,32 +315,31 @@ Fetch the keys with
     price per 1M tokens from the `usagePricesJson` parameter (`price-table.json`
     in `aifapim-config`: OpenAI models from the Azure Retail Prices API, Claude
     models by hand from Anthropic's price page, Data Zone deployments at 1.1
-    times), baked into the policy as `__USAGE_PRICES__` (apostrophes for the
-    quotes, XML-escaped, so no value in the file may hold an apostrophe,
-    quote, `&`, `<` or `>`). A model that is not in the table has `null` costs,
-    stays out of the totals, and is counted in `unpriced_models` when it was
-    used this month. Not in the cost: long-context surcharges, 1-hour cache
-    writes (priced as 5-minute writes), the Haiku 5.5 price above 100,000
-    prompt tokens, discounts. The `Model` dimension of a request sent to a
-    `modelAliases` name is the requested name, so such usage (today
-    `claude-haiku-4-5`) is unpriced unless the table has an entry under that
-    name. Input is never negative (cached above prompt is cut to zero), and a
-    price entry with a missing price counts as unpriced. The prices are applied
-    when the result is read from Log Analytics, so a price change shows within a
-    minute of a deployment and is applied to the whole month, not to the day it
-    took effect. Azure Monitor documents limits on custom metric dimensions (100
-    values, 1,000 series) past which values are dropped; the same `AppMetrics`
-    rows were reconciled with the gateway log on prod v2 (`aifapim-config`
-    `AGENTS.md`, 2026-12-13: 169,888 calls against 169,886 successful POSTs in
-    30 days), so no loss has been seen. Repeat that check if the number of
-    callers grows a lot. `models` lists every model, so its rows add up to the
-    totals. The result is cached for 60 seconds (`cache-store-value`), keyed by
-    the caller and the UTC day (`usagePeriod`, fixed once per request and also
-    used for the query bounds (start of the month to the end of that day) and
-    the reset times, so a result from before
-    midnight is never shown as the new day's); a failed, refused, partial (HTTP
-    200 with an `error`, such as `PartialError`) or slow query (10 s timeout) is
-    not cached, and the answer
+    times), baked into the policy as `__USAGE_PRICES__`, base64 encoded in the
+    bicep and decoded in the policy, so any JSON text survives the XML
+    attribute). A model that is not in the table has `null` costs, stays out of
+    the totals, and is counted in `unpriced_models` when it was used this month.
+    Not in the cost: long-context surcharges, 1-hour cache writes (priced as
+    5-minute writes), the Haiku 5.5 price above 100,000 prompt tokens,
+    discounts. The `Model` dimension of a request sent to a `modelAliases` name
+    is the requested name, so such usage (today `claude-haiku-4-5`) is unpriced
+    unless the table has an entry under that name. Input is never negative
+    (cached above prompt is cut to zero), and a price entry with a missing price
+    counts as unpriced. The prices are applied when the result is read from Log
+    Analytics, so a price change shows within a minute of a deployment and is
+    applied to the whole month, not to the day it took effect. Azure Monitor
+    documents limits on custom metric dimensions (100 values, 1,000 series) past
+    which values are dropped; the same `AppMetrics` rows were reconciled with
+    the gateway log on prod v2 (`aifapim-config` `AGENTS.md`, 2026-12-13:
+    169,888 calls against 169,886 successful POSTs in 30 days), so no loss has
+    been seen. Repeat that check if the number of callers grows a lot. `models`
+    lists every model, so its rows add up to the totals. The result is cached
+    for 60 seconds (`cache-store-value`), keyed by the caller and the UTC day
+    (`usagePeriod`, fixed once per request and also used for the query bounds
+    (start of the month to the end of that day) and the reset times, so a result
+    from before midnight is never shown as the new day's); a failed, refused,
+    partial (HTTP 200 with an `error`, such as `PartialError`) or slow query (10
+    s timeout) is not cached, and the answer
     is still 200, with the tier and limits and `used`, `tokens`, `cost`,
     `models` and `as_of` null. The tier and limits are read on every call, so
     a tier change shows at once. `usage` is in Front Door's `edgeKnownPaths`.
@@ -354,8 +353,8 @@ Fetch the keys with
     known-paths rule took about 8 minutes to apply; until then Front Door
     answered `/usage` with its own 403 ("The request is blocked."). **Cost not
     verified until the dev run:** that APIM accepts the new expression (it uses
-    `List`, `Math.Round` and `Sum`, and no lambda type is named), that the price
-    JSON in the string survives the deployment, a Claude and a GPT figure
+    `List`, `Math.Round` and `Sum`, and no lambda type is named), that the base64
+    price table decodes there, a Claude and a GPT figure
     compared by hand with the metrics and the price table, and whether the
     gateway's quota counter counts Claude cache tokens (the note says only that
     it "can differ"). Checked by `tests/policy/caller-policy-test.ps1`.

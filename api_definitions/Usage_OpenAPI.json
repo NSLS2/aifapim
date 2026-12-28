@@ -169,12 +169,27 @@
             "format": "date-time"
           },
           "tokens": {
+            "type": "object",
             "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Tokens"
+            "description": "Tokens by type. For an OpenAI model input is the prompt without its cached part, which is cache_read.",
+            "properties": {
+              "input": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "cache_read": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "cache_write": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "output": {
+                "type": "integer",
+                "format": "int64"
               }
-            ]
+            }
           }
         }
       },

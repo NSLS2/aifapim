@@ -70,7 +70,7 @@
                 var body = r.Body.As&lt;JObject&gt;();
                 if (body[&quot;error&quot;] != null &amp;&amp; body[&quot;error&quot;].Type != JTokenType.Null) { return &quot;&quot;; }
                 var rows = (JArray)body[&quot;tables&quot;][0][&quot;rows&quot;];
-                var prices = JObject.Parse(&quot;__USAGE_PRICES__&quot;)[&quot;models&quot;];
+                var prices = JObject.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(&quot;__USAGE_PRICES__&quot;)))[&quot;models&quot;];
                 var names = new List&lt;string&gt;();
                 var sums = new List&lt;long[]&gt;();
                 foreach (JArray row in rows) {
@@ -115,7 +115,12 @@
                     e[&quot;tokens_day&quot;] = td;
                     e[&quot;tokens_month&quot;] = tm;
                     var p = prices[names[m]];
-                    if (p == null || p[&quot;input&quot;] == null || p[&quot;cache_read&quot;] == null || p[&quot;cache_write&quot;] == null || p[&quot;output&quot;] == null) {
+                    var priced = p != null;
+                    for (int i = 0; priced &amp;&amp; i &lt; 4; i++) {
+                        var v = p[types[i]];
+                        priced = v != null &amp;&amp; (v.Type == JTokenType.Float || v.Type == JTokenType.Integer);
+                    }
+                    if (!priced) {
                         e[&quot;cost_day&quot;] = JValue.CreateNull();
                         e[&quot;cost_month&quot;] = JValue.CreateNull();
                         if ((long)e[&quot;month&quot;] &gt; 0) { unpriced++; }
