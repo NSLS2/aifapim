@@ -537,7 +537,9 @@ read from the token metrics in Log Analytics with the gateway's managed
 identity (which may read the `AppMetrics` table only) and cached for 60
 seconds. Cost is at the list prices of the `usagePricesJson` parameter. The
 figures are up to about 3 minutes behind; the gateway's own counter enforces
-the limits.
+the limits. `quota_used` is the part of `used` that goes against the limit:
+the quota counts prompt and completion tokens only, so Claude cache reads and
+writes are in `used` but not in `quota_used` (GPT cached tokens are in both).
 
 ### Authentication model
 

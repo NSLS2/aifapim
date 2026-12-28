@@ -10,7 +10,7 @@
       "get": {
         "operationId": "getMyUsage",
         "summary": "The caller's quota tier, limits, token usage and approximate cost",
-        "description": "Used is an estimate from the token metrics: every token since 00:00 UTC of the day and of the month (input, cache reads, cache writes and output), in total, by type and for every model. Cost is those tokens at list prices in USD: Azure Retail Prices for OpenAI models and Anthropic's price page for Claude. It leaves out long-context surcharges, 1-hour cache writes and models with no price (counted in unpriced_models; their cost_day and cost_month are null). When usage cannot be read, used, tokens, cost, models and as_of are null and the tier and limits are still returned. Limited to 10 calls a minute per caller; usage is cached for 60 seconds.",
+        "description": "Used is an estimate from the token metrics: every token since 00:00 UTC of the day and of the month (input, cache reads, cache writes and output), in total, by type and for every model. Cost is those tokens at list prices in USD: Azure Retail Prices for OpenAI models and Anthropic's price page for Claude. It leaves out long-context surcharges, 1-hour cache writes and models with no price (counted in unpriced_models; their cost_day and cost_month are null). Quota_used is the part of used that counts against the limit (prompt and completion tokens; Claude cache tokens are not counted by the gateway's quota). When usage cannot be read, used, quota_used, tokens, cost, models and as_of are null and the tier and limits are still returned. Limited to 10 calls a minute per caller; usage is cached for 60 seconds.",
         "responses": {
           "200": {
             "description": "Quota and usage of the caller",
@@ -156,13 +156,19 @@
           "limit": {
             "type": "integer",
             "format": "int64",
-            "description": "Token limit of the caller's tier."
+            "description": "Token limit of the caller's tier. Compare it with quota_used, not with used."
           },
           "used": {
             "type": "integer",
             "format": "int64",
             "nullable": true,
-            "description": "Every token counted in the period: input, cache reads, cache writes and output."
+            "description": "Every token processed in the period: input, cache reads, cache writes and output."
+          },
+          "quota_used": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "The tokens that go against limit: prompt and completion tokens only (the rule of the gateway's llm-token-limit policy). Claude cache reads and writes are in used but not here; GPT cached tokens are part of the prompt and are here. It equals input + output for a Claude model and input + cache_read + output for a GPT model. An estimate from the token metrics, a few minutes behind, not the gateway's own counter."
           },
           "resets": {
             "type": "string",

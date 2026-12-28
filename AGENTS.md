@@ -307,9 +307,28 @@ Fetch the keys with
     input is the prompt less `Prompt Cached Tokens`. `used` is input, cache
     read, cache write and output added (**from this change it includes Claude's
     cache tokens; before it was prompt plus completion**, which for GPT is the
-    same number), and `tokens` splits each period and each model row by type. It
+    same number), and `tokens` splits each period and each model row by type.
+    `quota_used` (`day` and `month`) is the raw `Prompt Tokens` plus
+    `Completion Tokens`, which is what the quota counts (see the limitation
+    below): compare `limit` with it, never with `used`. It
     is a few minutes behind and is not the counter that enforces the quota, so
-    the answer calls it an estimate. **Cost.** `cost` has `day` and `month`
+    the answer calls it an estimate. **The quota does not count Claude cache
+    tokens (verified on prod v2, 2026-12-28).** Microsoft's `llm-token-limit`
+    reference says the policy "currently counts prompt and completion tokens
+    only", and nothing in the policy can change that. OpenAI's prompt count
+    contains its cached tokens (about 77% of GPT input in December 2026), so
+    those count in full; Anthropic's does not, so Claude cache reads and writes
+    (about 98% of what Claude callers process) count for nothing. Evidence: the
+    first quota 403 of four caller-days in December 2026 came when prompt plus
+    completion reached the daily limit (50.5 M against 50 M, 100.0 M against
+    100 M, 50.5 M against 50 M, 250.6 M against 250 M) for callers with no
+    Claude cache use on those days, and a `default` tier caller (50 M a day)
+    with 7.9 M prompt plus completion and 1,724 M cache tokens on one day was
+    never refused. The limit
+    is therefore a limit of Microsoft's policy, accepted as it is; a limit that
+    counts the cache would need a job outside the request path (dollar budgets,
+    `aifapim-config` `docs/quota-tiers-plan.md` phase 3).
+    **Cost.** `cost` has `day` and `month`
     (USD, to the cent, `estimated: true`) and `unpriced_models`, and each model
     row has `cost_day` and `cost_month`. Each token type is multiplied by its
     price per 1M tokens from the `usagePricesJson` parameter (`price-table.json`
@@ -355,9 +374,9 @@ Fetch the keys with
     verified until the dev run:** that APIM accepts the new expression (it uses
     `List`, `Math.Round` and `Sum`, and no lambda type is named), that the base64
     price table decodes there, a Claude and a GPT figure
-    compared by hand with the metrics and the price table, and whether the
-    gateway's quota counter counts Claude cache tokens (the note says only that
-    it "can differ"). Checked by `tests/policy/caller-policy-test.ps1`.
+    compared by hand with the metrics and the price table, and that
+    `quota_used` matches a refusal on dev. Checked by
+    `tests/policy/caller-policy-test.ps1`.
 - **Products** (the same on dev and prod). A key's product decides which
   product-level policy applies to it, and a subscription's scope can be changed
   in place (`PATCH` `properties.scope`), keeping its name and key values.
