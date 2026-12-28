@@ -26,9 +26,12 @@
         </return-response>
       </when>
     </choose>
-    <!-- Tokens used, from the token metrics in Log Analytics (the gateway identity may read
-         AppMetrics only), cached per caller for 60 seconds. The same count as the dashboard's
-         quota panels: prompt plus completion tokens since 00:00 UTC of the day and of the month.
+    <!-- Tokens used and their approximate cost, from the token metrics in Log Analytics (the gateway
+         identity may read AppMetrics only), cached per caller for 60 seconds. Used is every token the
+         gateway counted since 00:00 UTC of the day and of the month: input, cache reads, cache writes
+         and output. OpenAI's prompt count includes the cached tokens and Anthropic's does not, so the
+         two are put on the same footing per API, as the Grafana dashboard does. Cost is those tokens
+         at the list prices of the price table (USD per 1M tokens); a model with no price has no cost.
          It is a few minutes behind and is not the counter that enforces the quota. A failed or
          slow query is not cached, nor is a partial result (HTTP 200 with an error such as
          PartialError): the answer then has the tier and limits and no usage. The UTC day
@@ -52,10 +55,10 @@
             var dayEnd = &quot;datetime(&quot; + day.AddDays(1).ToString(&quot;yyyy-MM-dd&quot;) + &quot;)&quot;;
             var q = &quot;AppMetrics&quot;
               + &quot; | where TimeGenerated &gt;= &quot; + monthStart + &quot; and TimeGenerated &lt; &quot; + dayEnd
-              + &quot; | where Name in (\&quot;Prompt Tokens\&quot;, \&quot;Completion Tokens\&quot;)&quot;
+              + &quot; | where Name in (\&quot;Prompt Tokens\&quot;, \&quot;Prompt Cached Tokens\&quot;, \&quot;Cache Creation Tokens\&quot;, \&quot;Completion Tokens\&quot;)&quot;
               + &quot; | where tostring(Properties[\&quot;Subscription ID\&quot;]) =~ \&quot;&quot; + id + &quot;\&quot;&quot;
-              + &quot; | summarize Day = sumif(Sum, TimeGenerated &gt;= &quot; + dayStart + &quot;), Month = sum(Sum) by Model = tostring(Properties[\&quot;Model\&quot;])&quot;
-              + &quot; | project Model, Day, Month&quot;;
+              + &quot; | summarize Day = sumif(Sum, TimeGenerated &gt;= &quot; + dayStart + &quot;), Month = sum(Sum) by Model = tostring(Properties[\&quot;Model\&quot;]), Api = tostring(Properties[\&quot;API ID\&quot;]), Name&quot;
+              + &quot; | project Model, Api, Name, Day, Month&quot;;
             return new JObject(new JProperty(&quot;query&quot;, q)).ToString();
           }</set-body>
           <authentication-managed-identity resource="https://api.loganalytics.io" />
@@ -67,23 +70,81 @@
                 var body = r.Body.As&lt;JObject&gt;();
                 if (body[&quot;error&quot;] != null &amp;&amp; body[&quot;error&quot;].Type != JTokenType.Null) { return &quot;&quot;; }
                 var rows = (JArray)body[&quot;tables&quot;][0][&quot;rows&quot;];
-                long day = 0, month = 0;
-                var models = new List&lt;JObject&gt;();
+                var prices = JObject.Parse(&quot;__USAGE_PRICES__&quot;)[&quot;models&quot;];
+                var names = new List&lt;string&gt;();
+                var sums = new List&lt;long[]&gt;();
                 foreach (JArray row in rows) {
-                    var d = Convert.ToInt64(row[1].Value&lt;double&gt;());
-                    var m = Convert.ToInt64(row[2].Value&lt;double&gt;());
-                    day += d;
-                    month += m;
                     var name = (string)row[0];
+                    if (string.IsNullOrEmpty(name)) { name = &quot;unknown&quot;; }
+                    var at = names.IndexOf(name);
+                    if (at &lt; 0) { names.Add(name); sums.Add(new long[8]); at = names.Count - 1; }
+                    var a = sums[at];
+                    var claude = (string)row[1] == &quot;anthropic-service-api&quot;;
+                    var metric = (string)row[2];
+                    for (int k = 0; k &lt; 2; k++) {
+                        var n = Convert.ToInt64(row[3 + k].Value&lt;double&gt;());
+                        var at4 = k * 4;
+                        if (metric == &quot;Prompt Tokens&quot;) { a[at4] += n; }
+                        else if (metric == &quot;Prompt Cached Tokens&quot;) { a[at4 + 1] += n; if (!claude) { a[at4] -= n; } }
+                        else if (metric == &quot;Cache Creation Tokens&quot;) { a[at4 + 2] += n; }
+                        else { a[at4 + 3] += n; }
+                    }
+                }
+                var types = new string[] { &quot;input&quot;, &quot;cache_read&quot;, &quot;cache_write&quot;, &quot;output&quot; };
+                var tokDay = new long[4];
+                var tokMonth = new long[4];
+                double costDay = 0, costMonth = 0;
+                int unpriced = 0;
+                var models = new List&lt;JObject&gt;();
+                for (int m = 0; m &lt; names.Count; m++) {
+                    var a = sums[m];
                     var e = new JObject();
-                    e[&quot;model&quot;] = string.IsNullOrEmpty(name) ? &quot;unknown&quot; : name;
-                    e[&quot;day&quot;] = d;
-                    e[&quot;month&quot;] = m;
+                    var td = new JObject();
+                    var tm = new JObject();
+                    for (int i = 0; i &lt; 4; i++) {
+                        tokDay[i] += a[i];
+                        tokMonth[i] += a[4 + i];
+                        td[types[i]] = a[i];
+                        tm[types[i]] = a[4 + i];
+                    }
+                    e[&quot;model&quot;] = names[m];
+                    e[&quot;day&quot;] = a[0] + a[1] + a[2] + a[3];
+                    e[&quot;month&quot;] = a[4] + a[5] + a[6] + a[7];
+                    e[&quot;tokens_day&quot;] = td;
+                    e[&quot;tokens_month&quot;] = tm;
+                    var p = prices[names[m]];
+                    if (p == null) {
+                        e[&quot;cost_day&quot;] = JValue.CreateNull();
+                        e[&quot;cost_month&quot;] = JValue.CreateNull();
+                        if ((long)e[&quot;month&quot;] &gt; 0) { unpriced++; }
+                    } else {
+                        var c = new double[2];
+                        for (int k = 0; k &lt; 2; k++) {
+                            var at4 = k * 4;
+                            c[k] = (a[at4] * (double)p[&quot;input&quot;] + a[at4 + 1] * (double)p[&quot;cache_read&quot;] + a[at4 + 2] * (double)p[&quot;cache_write&quot;] + a[at4 + 3] * (double)p[&quot;output&quot;]) / 1000000.0;
+                        }
+                        costDay += c[0];
+                        costMonth += c[1];
+                        e[&quot;cost_day&quot;] = Math.Round(c[0], 2);
+                        e[&quot;cost_month&quot;] = Math.Round(c[1], 2);
+                    }
                     models.Add(e);
                 }
+                var dayTokens = new JObject();
+                var monthTokens = new JObject();
+                for (int i = 0; i &lt; 4; i++) { dayTokens[types[i]] = tokDay[i]; monthTokens[types[i]] = tokMonth[i]; }
+                var cost = new JObject();
+                cost[&quot;currency&quot;] = &quot;USD&quot;;
+                cost[&quot;day&quot;] = Math.Round(costDay, 2);
+                cost[&quot;month&quot;] = Math.Round(costMonth, 2);
+                cost[&quot;estimated&quot;] = true;
+                cost[&quot;unpriced_models&quot;] = unpriced;
                 var o = new JObject();
-                o[&quot;day&quot;] = day;
-                o[&quot;month&quot;] = month;
+                o[&quot;day&quot;] = tokDay.Sum();
+                o[&quot;month&quot;] = tokMonth.Sum();
+                o[&quot;tokens_day&quot;] = dayTokens;
+                o[&quot;tokens_month&quot;] = monthTokens;
+                o[&quot;cost&quot;] = cost;
                 o[&quot;models&quot;] = new JArray(models.OrderByDescending(x =&gt; (long)x[&quot;month&quot;]));
                 o[&quot;as_of&quot;] = DateTime.UtcNow.ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
                 return o.ToString(Newtonsoft.Json.Formatting.None);
@@ -114,21 +175,24 @@
         var day = new JObject();
         day[&quot;limit&quot;] = (long)context.Variables[&quot;quotaDay&quot;];
         day[&quot;used&quot;] = u == null ? JValue.CreateNull() : u[&quot;day&quot;];
+        day[&quot;tokens&quot;] = u == null ? JValue.CreateNull() : u[&quot;tokens_day&quot;];
         day[&quot;resets&quot;] = period.AddDays(1).ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
         var month = new JObject();
         month[&quot;limit&quot;] = (long)context.Variables[&quot;quotaMonth&quot;];
         month[&quot;used&quot;] = u == null ? JValue.CreateNull() : u[&quot;month&quot;];
+        month[&quot;tokens&quot;] = u == null ? JValue.CreateNull() : u[&quot;tokens_month&quot;];
         month[&quot;resets&quot;] = new DateTime(period.Year, period.Month, 1).AddMonths(1).ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
         var o = new JObject();
         o[&quot;caller&quot;] = caller;
         o[&quot;tier&quot;] = (string)context.Variables[&quot;quotaTier&quot;];
         o[&quot;day&quot;] = day;
         o[&quot;month&quot;] = month;
+        o[&quot;cost&quot;] = u == null ? JValue.CreateNull() : u[&quot;cost&quot;];
         o[&quot;models&quot;] = u == null ? JValue.CreateNull() : u[&quot;models&quot;];
         o[&quot;as_of&quot;] = u == null ? JValue.CreateNull() : u[&quot;as_of&quot;];
         o[&quot;note&quot;] = u == null
             ? &quot;Usage is not available at the moment; the tier and limits are current.&quot;
-            : &quot;Used is an estimate: prompt plus completion tokens from the token metrics, a few minutes behind. The gateway's own counter enforces the limits and can differ.&quot;;
+            : &quot;Used and cost are estimates from the token metrics, a few minutes behind. Used counts every token: input, cache reads, cache writes and output. The gateway's own counter enforces the limits and can differ. Cost is at list prices in USD (Azure Retail Prices for OpenAI models, Anthropic's price page for Claude); it leaves out long-context surcharges, 1-hour cache writes, and models with no price, which unpriced_models counts.&quot;;
         return o.ToString();
       }</set-body>
     </return-response>

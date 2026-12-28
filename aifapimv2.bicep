@@ -144,6 +144,9 @@ param routerCatalogJson string = '[]'
 @description('Speech-to-text (audio transcription) model catalog JSON array (id/name/provider/max_file_mb/route/residency/timestamps/speaker_labels per model). Populated in the bicepparam file via loadTextContent(\'./transcription-catalog.json\'). Baked into the GET /catalog/transcriptions return-response policy at deploy time.')
 param transcriptionCatalogJson string = '[]'
 
+@description('USD price per 1M tokens (input, cache_read, cache_write, output) for each model, as {"models": {name: {...}}}. Populated in the bicepparam file via loadTextContent(\'./price-table.json\'). Baked into the GET /usage/me policy at deploy time to price the tokens a caller used. A model that is not listed has no cost.')
+param usagePricesJson string = '{"models":{}}'
+
 @description('Write one Application Insights trace per request to the five inference APIs that names the caller (the subscription of a key, or the object id of a token caller), with the request id, API, product and model. Join it to ApiManagementGatewayLlmLog on CorrelationId for tokens per caller. Needed for keyless callers of the open product, which have no subscription to name them in the gateway log; harmless for keyed callers.')
 param usageTrace bool = false
 
@@ -371,7 +374,11 @@ var catalogApiXml = replace(replace(replace(replace(replace(replace(v2Policy(loa
 // Usage API policy: GET /usage/me answers from the policy. The quota tier fragment gives the tier and
 // limits; usage is read from the gateway workspace (__USAGE_WORKSPACE_ID__) with the gateway identity.
 var usageApiPath = 'usage'
-var usageApiXml = replace(replace(replace(v2Policy(loadTextContent('apim_policies/Usage_Policy.xml')), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), quotaTierMarker, quotaTiersXml), '__USAGE_WORKSPACE_ID__', logAnalyticsWorkspace.outputs.customerId)
+// The prices sit in a C# string inside an XML attribute: ' replaces the quotes (Newtonsoft reads it), the XML
+// characters are escaped, and the line breaks become spaces when the attribute is read. price-table.json holds
+// none of those characters in a value (a test in aifapim-config checks it).
+var usagePricesXml = replace(replace(replace(replace(usagePricesJson, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '"', '\'')
+var usageApiXml = replace(replace(replace(replace(v2Policy(loadTextContent('apim_policies/Usage_Policy.xml')), '__ALLOWED_CLIENT_IPS__', allowedIpsXml), quotaTierMarker, quotaTiersXml), '__USAGE_WORKSPACE_ID__', logAnalyticsWorkspace.outputs.customerId), '__USAGE_PRICES__', usagePricesXml)
 
 // Azure OpenAI data-plane inference spec is pinned locally so deployments are
 // deterministic and do not depend on github.com being reachable at deploy time.

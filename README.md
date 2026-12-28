@@ -531,11 +531,13 @@ sentinel must appear only in `<set-body>`, never in a comment).
 the caller's quota tier and token limits (`x-aifapim-quota-tier`,
 `x-aifapim-quota-day-limit`, `x-aifapim-quota-month-limit`).
 `GET /usage/me` (`Usage_Policy.xml`) returns the tier,
-the limits and the tokens used today and this month, in total and per model,
+the limits, the tokens used today and this month (input, cache reads, cache
+writes and output, in total and per model) and their approximate cost in USD,
 read from the token metrics in Log Analytics with the gateway's managed
 identity (which may read the `AppMetrics` table only) and cached for 60
-seconds. The figures are up to about 3 minutes behind; the gateway's own counter
-enforces the limits.
+seconds. Cost is at the list prices of the `usagePricesJson` parameter. The
+figures are up to about 3 minutes behind; the gateway's own counter enforces
+the limits.
 
 ### Authentication model
 

@@ -282,10 +282,10 @@ Fetch the keys with
     `/catalog/catalog` and produces a 404.
   - `usage-api` (v2 only) — path `usage`, `GET /usage/me` (operation id
     `getMyUsage`): the caller's own quota tier, daily and monthly token limits,
-    tokens used today and this month (in total and per model), the reset times
-    and `as_of`. In the user, service and open products, not in the catalog
-    product. No backend is contacted. The policy
-    (`apim_policies/Usage_Policy.xml`) names the caller as the inference
+    tokens used today and this month (in total, by type and per model), their
+    approximate cost in USD, the reset times and `as_of`. In the user, service
+    and open products, not in the catalog product. No backend is contacted. The
+    policy (`apim_policies/Usage_Policy.xml`) names the caller as the inference
     policies do (`usageId`), runs the quota tier fragment (a blocked caller gets
     its 403), limits calls to 10 a minute per caller (`usage:` + usageId), and
     refuses an id that is not `[A-Za-z0-9._-]{1,128}` with 400, because the id
@@ -297,37 +297,64 @@ Fetch the keys with
     passed into the module hides all of its resources from a what-if) with the
     gateway's managed identity, which holds a conditioned Log Analytics Data
     Reader on `AppMetrics` only (`usageTableReader`, the
-    `workspace-table-reader` module). The count is the dashboard's quota
-    panels': prompt plus completion tokens since 00:00 UTC of the day and of the
-    month, matched on `Subscription ID`; Claude cache reads and writes are not
-    in it. It is a few minutes behind and is not the counter that enforces the
-    quota, so the answer calls it an estimate. Azure Monitor documents limits on
-    custom metric dimensions (100 values, 1,000 series) past which values are
-    dropped; the same `AppMetrics` rows were reconciled with the gateway log on
-    prod v2 (`aifapim-config` `AGENTS.md`, 2026-12-13: 169,888 calls against
-    169,886 successful POSTs in 30 days), so no loss has been seen. Repeat that
-    check if the number of callers grows a lot. `models` lists every model, so
-    its rows add up to the totals. The result is cached for 60 seconds
-    (`cache-store-value`), keyed by
+    `workspace-table-reader` module). The query returns the four
+    token metrics (`Prompt Tokens`, `Prompt Cached Tokens`, `Cache Creation
+    Tokens`, `Completion Tokens`) per model and `API ID` since 00:00 UTC of the
+    day and of the month, matched on `Subscription ID`. The policy puts the two
+    vendors on the same footing as the Grafana dashboard does: for the
+    Anthropic API `Prompt Tokens` is the uncached input and the cache reads and
+    writes are separate; for the OpenAI APIs it includes the cached tokens, so
+    input is the prompt less `Prompt Cached Tokens`. `used` is input, cache
+    read, cache write and output added (**from this change it includes Claude's
+    cache tokens; before it was prompt plus completion**, which for GPT is the
+    same number), and `tokens` splits each period and each model row by type. It
+    is a few minutes behind and is not the counter that enforces the quota, so
+    the answer calls it an estimate. **Cost.** `cost` has `day` and `month`
+    (USD, to the cent, `estimated: true`) and `unpriced_models`, and each model
+    row has `cost_day` and `cost_month`. Each token type is multiplied by its
+    price per 1M tokens from the `usagePricesJson` parameter (`price-table.json`
+    in `aifapim-config`: OpenAI models from the Azure Retail Prices API, Claude
+    models by hand from Anthropic's price page, Data Zone deployments at 1.1
+    times), baked into the policy as `__USAGE_PRICES__` (apostrophes for the
+    quotes, XML-escaped, so no value in the file may hold an apostrophe,
+    quote, `&`, `<` or `>`). A model that is not in the table has `null` costs,
+    stays out of the totals, and is counted in `unpriced_models` when it was
+    used this month. Not in the cost: long-context surcharges, 1-hour cache
+    writes (priced as 5-minute writes), the Haiku 5.5 price above 100,000
+    prompt tokens, discounts. The prices are applied when the result is read
+    from Log Analytics, so a price change shows within a minute of a deployment
+    and is applied to the whole month, not to the day it took effect. Azure
+    Monitor documents limits on custom metric dimensions (100 values, 1,000
+    series) past which values are dropped; the same `AppMetrics` rows were
+    reconciled with the gateway log on prod v2 (`aifapim-config` `AGENTS.md`,
+    2026-12-13: 169,888 calls against 169,886 successful POSTs in 30 days), so
+    no loss has been seen. Repeat that check if the number of callers grows a
+    lot. `models` lists every model, so its rows add up to the totals. The
+    result is cached for 60 seconds (`cache-store-value`), keyed by
     the caller and the UTC day (`usagePeriod`, fixed once per request and also
     used for the query bounds (start of the month to the end of that day) and
     the reset times, so a result from before
     midnight is never shown as the new day's); a failed, refused, partial (HTTP
     200 with an `error`, such as `PartialError`) or slow query (10 s timeout) is
     not cached, and the answer
-    is still 200, with the tier and limits and `used`, `models` and `as_of`
-    null. The tier and limits are read on every call, so a tier change shows at
-    once. `usage` is in Front Door's `edgeKnownPaths`. The query goes over the
-    Azure Monitor private link scope of the request body log (main workspace in
-    the scope, query access mode Open). **Verified on v2 dev, 2026-12-27**
-    (person token, no key, through Front Door): APIM accepted the policy; the
-    query reached Log Analytics through the private link with the conditioned
-    role; the cache works (`as_of` unchanged within 60 s); tokens of a model
-    call showed in `day.used` about 2 minutes later, so the figures are up to
-    about 3 minutes behind. The new path in the Front Door known-paths rule took
-    about 8 minutes to apply; until then Front Door answered `/usage` with its
-    own 403 ("The request is blocked."). Checked by
-    `tests/policy/caller-policy-test.ps1`.
+    is still 200, with the tier and limits and `used`, `tokens`, `cost`,
+    `models` and `as_of` null. The tier and limits are read on every call, so
+    a tier change shows at once. `usage` is in Front Door's `edgeKnownPaths`.
+    The query goes over the Azure Monitor private link scope of the request body
+    log (main workspace in the scope, query access mode Open). **Verified on v2
+    dev, 2026-12-27** (person token, no key, through Front Door): APIM accepted
+    the policy; the query reached Log Analytics through the private link with
+    the conditioned role; the cache works (`as_of` unchanged within 60 s);
+    tokens of a model call showed in `day.used` about 2 minutes later, so the
+    figures are up to about 3 minutes behind. The new path in the Front Door
+    known-paths rule took about 8 minutes to apply; until then Front Door
+    answered `/usage` with its own 403 ("The request is blocked."). **Cost not
+    verified until the dev run:** that APIM accepts the new expression (it uses
+    `List`, `Math.Round` and `Sum`, and no lambda type is named), that the price
+    JSON in the string survives the deployment, a Claude and a GPT figure
+    compared by hand with the metrics and the price table, and whether the
+    gateway's quota counter counts Claude cache tokens (the note says only that
+    it "can differ"). Checked by `tests/policy/caller-policy-test.ps1`.
 - **Products** (the same on dev and prod). A key's product decides which
   product-level policy applies to it, and a subscription's scope can be changed
   in place (`PATCH` `properties.scope`), keeping its name and key values.
@@ -1018,7 +1045,7 @@ apim_policies/                  # APIM policy XML (loaded inline via loadTextCon
                                 #   BlackForestLabs_Policy-...MultiRegion.xml  (FLUX.2-pro provider route)
                                 #   MAI_Image_Policy-...Retry.xml  (MAI image routes; one backend)
                                 #   Catalog_Policy.xml  (return-response; no backend)
-                                #   Usage_Policy.xml  (GET /usage/me: tier, limits, usage from Log Analytics; v2 only)
+                                #   Usage_Policy.xml  (GET /usage/me: tier, limits, usage and cost from Log Analytics; v2 only)
 api_definitions/                # OpenAPI specs (loaded inline via loadTextContent):
                                 #   AzureOpenAI_inference_2024-10-21.yaml  (root API; vendored from azure-rest-api-specs)
                                 #   AzureOpenAI_v1_Messages_OpenAPI.json   (v1 Messages API)
@@ -1026,7 +1053,7 @@ api_definitions/                # OpenAPI specs (loaded inline via loadTextConte
                                 #   BlackForestLabs_OpenAPI.json           (POST /flux-2-pro; Black Forest Labs route)
                                 #   MAI_Image_OpenAPI.json                 (POST /images/generations and /images/edits)
                                 #   Catalog_OpenAPI.json                   (GET /catalog, /catalog/images, /catalog/embeddings and /catalog/transcriptions; static model lists)
-                                #   Usage_OpenAPI.json                     (GET /usage/me; the caller's quota and usage)
+                                #   Usage_OpenAPI.json                     (GET /usage/me; the caller's quota, usage and cost)
 ```
 
 ## Policies and API specs are loaded inline
