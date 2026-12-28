@@ -2,15 +2,15 @@
   "openapi": "3.0.1",
   "info": {
     "title": "AIFAPIM Usage API",
-    "description": "Returns the caller's own quota tier, daily and monthly token limits and the tokens used so far. Usage comes from the gateway's token metrics and is a few minutes behind; the gateway's own counter enforces the limits.",
+    "description": "Returns the caller's own quota tier, daily and monthly token limits, the tokens used so far and their approximate cost. Usage comes from the gateway's token metrics and is a few minutes behind; the gateway's own counter enforces the limits.",
     "version": "1.0.0"
   },
   "paths": {
     "/me": {
       "get": {
         "operationId": "getMyUsage",
-        "summary": "The caller's quota tier, limits and token usage",
-        "description": "Used is an estimate from the token metrics: prompt plus completion tokens since 00:00 UTC of the day and of the month, in total and for every model. When usage cannot be read, used, models and as_of are null and the tier and limits are still returned. Limited to 10 calls a minute per caller; usage is cached for 60 seconds.",
+        "summary": "The caller's quota tier, limits, token usage and approximate cost",
+        "description": "Used is an estimate from the token metrics: every token since 00:00 UTC of the day and of the month (input, cache reads, cache writes and output), in total, by type and for every model. Cost is those tokens at list prices in USD: Azure Retail Prices for OpenAI models and Anthropic's price page for Claude. It leaves out long-context surcharges, 1-hour cache writes and models with no price (counted in unpriced_models; their cost_day and cost_month are null). When usage cannot be read, used, tokens, cost, models and as_of are null and the tier and limits are still returned. Limited to 10 calls a minute per caller; usage is cached for 60 seconds.",
         "responses": {
           "200": {
             "description": "Quota and usage of the caller",
@@ -23,6 +23,7 @@
                     "tier",
                     "day",
                     "month",
+                    "cost",
                     "models",
                     "as_of",
                     "note"
@@ -57,6 +58,34 @@
                     "month": {
                       "$ref": "#/components/schemas/Period"
                     },
+                    "cost": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Approximate cost of the tokens used, at list prices.",
+                      "properties": {
+                        "currency": {
+                          "type": "string",
+                          "enum": [
+                            "USD"
+                          ]
+                        },
+                        "day": {
+                          "type": "number",
+                          "description": "Cost since 00:00 UTC today, to the cent."
+                        },
+                        "month": {
+                          "type": "number",
+                          "description": "Cost since the start of the month (UTC), to the cent."
+                        },
+                        "estimated": {
+                          "type": "boolean"
+                        },
+                        "unpriced_models": {
+                          "type": "integer",
+                          "description": "Models used this month that have no price. Their tokens are in used but not in the cost."
+                        }
+                      }
+                    },
                     "models": {
                       "type": "array",
                       "nullable": true,
@@ -68,11 +97,29 @@
                           },
                           "day": {
                             "type": "integer",
-                            "format": "int64"
+                            "format": "int64",
+                            "description": "All tokens of the model today."
                           },
                           "month": {
                             "type": "integer",
-                            "format": "int64"
+                            "format": "int64",
+                            "description": "All tokens of the model this month."
+                          },
+                          "tokens_day": {
+                            "$ref": "#/components/schemas/Tokens"
+                          },
+                          "tokens_month": {
+                            "$ref": "#/components/schemas/Tokens"
+                          },
+                          "cost_day": {
+                            "type": "number",
+                            "nullable": true,
+                            "description": "Null when the model has no price."
+                          },
+                          "cost_month": {
+                            "type": "number",
+                            "nullable": true,
+                            "description": "Null when the model has no price."
                           }
                         }
                       }
@@ -114,11 +161,57 @@
           "used": {
             "type": "integer",
             "format": "int64",
-            "nullable": true
+            "nullable": true,
+            "description": "Every token counted in the period: input, cache reads, cache writes and output."
           },
           "resets": {
             "type": "string",
             "format": "date-time"
+          },
+          "tokens": {
+            "type": "object",
+            "nullable": true,
+            "description": "Tokens by type. For an OpenAI model input is the prompt without its cached part, which is cache_read.",
+            "properties": {
+              "input": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "cache_read": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "cache_write": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "output": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        }
+      },
+      "Tokens": {
+        "type": "object",
+        "description": "Tokens by type. For an OpenAI model input is the prompt without its cached part, which is cache_read.",
+        "properties": {
+          "input": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cache_read": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cache_write": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "output": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       }
