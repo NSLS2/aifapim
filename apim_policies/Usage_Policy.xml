@@ -32,7 +32,11 @@
          and output. OpenAI's prompt count includes the cached tokens and Anthropic's does not, so the
          two are put on the same footing per API, as the Grafana dashboard does. Cost is those tokens
          at the list prices of the price table (USD per 1M tokens); a model with no price has no cost.
-         It is a few minutes behind and is not the counter that enforces the quota. A failed or
+         Quota_used is the prompt and completion
+         metrics alone, which is what the gateway's llm-token-limit counts (Microsoft: prompt and
+         completion tokens only): Claude cache reads and writes are left out, GPT cached tokens are
+         inside the prompt. It is a few minutes behind and is not the counter that enforces the
+         quota. A failed or
          slow query is not cached, nor is a partial result (HTTP 200 with an error such as
          PartialError): the answer then has the tier and limits and no usage. The UTC day
          is fixed once here and used for the cache key, the query and the reset times, so a result
@@ -73,6 +77,7 @@
                 var prices = JObject.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(&quot;__USAGE_PRICES__&quot;)))[&quot;models&quot;];
                 var names = new List&lt;string&gt;();
                 var sums = new List&lt;long[]&gt;();
+                var quota = new long[2];
                 foreach (JArray row in rows) {
                     var name = (string)row[0];
                     if (string.IsNullOrEmpty(name)) { name = &quot;unknown&quot;; }
@@ -84,10 +89,10 @@
                     for (int k = 0; k &lt; 2; k++) {
                         var n = Convert.ToInt64(row[3 + k].Value&lt;double&gt;());
                         var at4 = k * 4;
-                        if (metric == &quot;Prompt Tokens&quot;) { a[at4] += n; }
+                        if (metric == &quot;Prompt Tokens&quot;) { a[at4] += n; quota[k] += n; }
                         else if (metric == &quot;Prompt Cached Tokens&quot;) { a[at4 + 1] += n; if (!claude) { a[at4] -= n; } }
                         else if (metric == &quot;Cache Creation Tokens&quot;) { a[at4 + 2] += n; }
-                        else { a[at4 + 3] += n; }
+                        else { a[at4 + 3] += n; quota[k] += n; }
                     }
                 }
                 var types = new string[] { &quot;input&quot;, &quot;cache_read&quot;, &quot;cache_write&quot;, &quot;output&quot; };
@@ -149,6 +154,8 @@
                 var o = new JObject();
                 o[&quot;day&quot;] = tokDay.Sum();
                 o[&quot;month&quot;] = tokMonth.Sum();
+                o[&quot;quota_day&quot;] = quota[0];
+                o[&quot;quota_month&quot;] = quota[1];
                 o[&quot;tokens_day&quot;] = dayTokens;
                 o[&quot;tokens_month&quot;] = monthTokens;
                 o[&quot;cost&quot;] = cost;
@@ -182,11 +189,13 @@
         var day = new JObject();
         day[&quot;limit&quot;] = (long)context.Variables[&quot;quotaDay&quot;];
         day[&quot;used&quot;] = u == null ? JValue.CreateNull() : u[&quot;day&quot;];
+        day[&quot;quota_used&quot;] = u == null ? JValue.CreateNull() : u[&quot;quota_day&quot;];
         day[&quot;tokens&quot;] = u == null ? JValue.CreateNull() : u[&quot;tokens_day&quot;];
         day[&quot;resets&quot;] = period.AddDays(1).ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
         var month = new JObject();
         month[&quot;limit&quot;] = (long)context.Variables[&quot;quotaMonth&quot;];
         month[&quot;used&quot;] = u == null ? JValue.CreateNull() : u[&quot;month&quot;];
+        month[&quot;quota_used&quot;] = u == null ? JValue.CreateNull() : u[&quot;quota_month&quot;];
         month[&quot;tokens&quot;] = u == null ? JValue.CreateNull() : u[&quot;tokens_month&quot;];
         month[&quot;resets&quot;] = new DateTime(period.Year, period.Month, 1).AddMonths(1).ToString(&quot;yyyy-MM-ddTHH:mm:ssZ&quot;);
         var o = new JObject();
@@ -199,7 +208,7 @@
         o[&quot;as_of&quot;] = u == null ? JValue.CreateNull() : u[&quot;as_of&quot;];
         o[&quot;note&quot;] = u == null
             ? &quot;Usage is not available at the moment; the tier and limits are current.&quot;
-            : &quot;Used and cost are estimates from the token metrics, a few minutes behind. Used counts every token: input, cache reads, cache writes and output. The gateway's own counter enforces the limits and can differ. Cost is at list prices in USD (Azure Retail Prices for OpenAI models, Anthropic's price page for Claude); it leaves out long-context surcharges, 1-hour cache writes, and models with no price, which unpriced_models counts.&quot;;
+            : &quot;Used and cost are estimates from the token metrics, a few minutes behind. Used counts every token: input, cache reads, cache writes and output. Quota_used is what goes against the limit: the gateway's quota counts prompt and completion tokens only, so Claude cache reads and writes are in used but not in quota_used, and GPT cached tokens are in both. It is an estimate from the same metrics, not the gateway's own counter. Cost is at list prices in USD (Azure Retail Prices for OpenAI models, Anthropic's price page for Claude); it leaves out long-context surcharges, 1-hour cache writes, and models with no price, which unpriced_models counts.&quot;;
         return o.ToString();
       }</set-body>
     </return-response>
